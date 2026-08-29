@@ -1,0 +1,8 @@
+# Netlify proxy rules — forward the dynamic backend paths to the Fly.io app,
+# so the browser only ever sees your Netlify origin (no CORS, no cross-site
+# cookie issues). Replace YOUR-FLY-APP-NAME with your actual fly.io app name.
+#
+# Everything else (index.html, /static/*) is served by Netlify directly.
+
+/api/*      https://YOUR-FLY-APP-NAME.fly.dev/api/:splat      200
+/images/*   https://YOUR-FLY-APP-NAME.fly.dev/images/:splat   200

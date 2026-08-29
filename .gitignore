@@ -1,0 +1,17 @@
+# Secrets & local configuration - never commit these
+.env
+
+# OS junk
+Thumbs.db
+.DS_Store
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Leftover from the SQLite era (database now lives in Postgres, see .env.example)
+marketplace.db
+marketplace.db-shm
+marketplace.db-wal

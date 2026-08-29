@@ -1,0 +1,422 @@
+/**
+ * Unified Authentication & Registration Modal (RBAC: USER / ADMIN)
+ * Agiza Nyumbani Multi-Vendor Marketplace
+ *
+ * One login interface. The auth service determines the account type from the
+ * trusted user store — the frontend never selects a role.
+ */
+
+import { store } from '../state.js';
+import { t } from '../i18n.js';
+import { showToast, getGoogleClientId } from '../app.js';
+import { authenticate, registerUser, signInWithGoogle } from '../auth.js';
+import { initPasswordToggles } from '../password-toggle.js';
+
+let authTab = 'login'; // 'login' | 'signup'
+let googleInitializedClientId = ''; // GIS initialized once per client id
+
+// When a guest starts from the hero "Become a Vendor" button, this flag keeps
+// the intent so a successful authentication continues to the vendor
+// application. It is cleared on success and whenever the modal is dismissed.
+function consumeVendorIntent() {
+  const go = window.marketplaceVendorIntent === true;
+  window.marketplaceVendorIntent = false;
+  return go;
+}
+
+export function openAuthModal(initialTab = 'login') {
+  authTab = initialTab === 'signup' ? 'signup' : 'login';
+
+  let modalBackdrop = document.getElementById('modal-auth');
+  if (!modalBackdrop) {
+    modalBackdrop = document.createElement('div');
+    modalBackdrop.id = 'modal-auth';
+    modalBackdrop.className = 'modal-backdrop';
+    document.body.appendChild(modalBackdrop);
+  }
+
+  renderAuthModal(modalBackdrop);
+  modalBackdrop.classList.add('active');
+  document.body.style.overflow = 'hidden';
+}
+
+export function closeAuthModal() {
+  const modalBackdrop = document.getElementById('modal-auth');
+  if (modalBackdrop) {
+    modalBackdrop.classList.remove('active');
+    document.body.style.overflow = '';
+  }
+}
+
+function renderAuthModal(container) {
+  container.innerHTML = `
+    <div class="modal-content" style="max-width: 500px;">
+      <div class="modal-header">
+        <div>
+          <h2 class="modal-title" style="font-size: var(--text-lg);">
+            ${authTab === 'login' ? t('auth.unifiedSignIn') : t('auth.createAccountTitle')}
+          </h2>
+          <div style="font-size: var(--text-xs); color: var(--text-muted); margin-top: 2px;">
+            ${authTab === 'login' ? t('auth.signInDesc') : t('auth.signUpDesc')}
+          </div>
+        </div>
+        <button class="modal-close" id="btn-close-auth-modal" title="${t('common.close')}">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </div>
+
+      <div class="modal-body">
+        <!-- Unified Mode Tabs (no role selection) -->
+        <div class="tab-list" style="margin-bottom: var(--space-4);">
+          <button class="tab-btn ${authTab === 'login' ? 'active' : ''}" data-atab="login">${t('common.signIn')}</button>
+          <button class="tab-btn ${authTab === 'signup' ? 'active' : ''}" data-atab="signup">${t('auth.createAccount')}</button>
+        </div>
+
+        ${authTab === 'login' ? renderLoginForm() : renderSignupForm()}
+      </div>
+    </div>
+  `;
+
+  attachAuthEvents(container);
+  mountGoogleButton();
+}
+
+function renderLoginForm() {
+  return `
+    <form id="form-auth-login" onsubmit="event.preventDefault(); window.marketplaceSubmitLogin();">
+      <div class="form-group">
+        <label class="form-label">${t('auth.usernameOrEmail')}</label>
+        <div class="input-with-icon">
+          <input type="text" class="form-input" id="login-identifier" placeholder="${t('auth.loginPlaceholder')}" required autofocus autocomplete="username">
+        </div>
+      </div>
+
+      <div class="form-group">
+        <div class="flex justify-between items-center">
+          <label class="form-label">${t('common.password')}</label>
+          <a href="#" style="font-size: 11px;" onclick="event.preventDefault(); window.marketplaceForgotPassword();">${t('auth.forgotPassword')}</a>
+        </div>
+        <input type="password" class="form-input" id="login-password" placeholder="••••••••" required autocomplete="current-password">
+      </div>
+
+      <div class="flex items-center justify-between" style="margin-bottom: var(--space-4);">
+        <label class="filter-checkbox-label" style="font-size: var(--text-xs);">
+          <input type="checkbox" id="login-remember" checked>
+          ${t('auth.rememberMe')}
+        </label>
+      </div>
+
+      <button type="submit" class="btn btn-primary" id="btn-login-submit" style="width: 100%; margin-bottom: var(--space-4);">
+        ${t('common.signIn')}
+      </button>
+
+      <div class="auth-divider" id="google-auth-divider">${t('auth.or')}</div>
+
+      <div class="google-btn-container" id="google-signin-container">
+        <div id="google-signin-button" style="width: 100%; display: flex; justify-content: center;"></div>
+      </div>
+
+      <p style="text-align: center; font-size: var(--text-xs); color: var(--text-muted);">
+        ${t('auth.noAccount')}
+        <a href="#" onclick="event.preventDefault(); window.marketplaceSwitchAuthTab('signup');" style="font-weight: bold;">
+          ${t('auth.createAccount')}
+        </a>
+      </p>
+
+      <p style="display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 11px; color: var(--text-muted); margin-top: var(--space-4); padding-top: var(--space-3); border-top: 1px solid var(--border-color);">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg> ${t('auth.adminSupport')}
+      </p>
+    </form>
+  `;
+}
+
+function renderSignupForm() {
+  return `
+    <form id="form-auth-signup" onsubmit="event.preventDefault(); window.marketplaceSubmitSignup();">
+      <div class="google-btn-container" id="google-signin-container">
+        <div id="google-signin-button" style="width: 100%; display: flex; justify-content: center;"></div>
+      </div>
+
+      <div class="auth-divider" id="google-auth-divider">${t('auth.or')}</div>
+
+      <div class="form-group">
+        <label class="form-label">${t('auth.fullName')}</label>
+        <input type="text" class="form-input" id="signup-full-name" placeholder="Elena Vance" required autofocus autocomplete="name">
+      </div>
+
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3);">
+        <div class="form-group">
+          <label class="form-label">${t('common.email')}</label>
+          <input type="email" class="form-input" id="signup-email" placeholder="name@domain.com" required autocomplete="email">
+        </div>
+        <div class="form-group">
+          <label class="form-label">${t('auth.phoneNumber')}</label>
+          <input type="tel" class="form-input" id="signup-phone" placeholder="+255 7XX XXX XXX" required autocomplete="tel">
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label">${t('auth.username')}</label>
+        <input type="text" class="form-input" id="signup-username" placeholder="elena_vance" required autocomplete="username">
+      </div>
+
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3);">
+        <div class="form-group">
+          <label class="form-label">${t('common.password')}</label>
+          <input type="password" class="form-input" id="signup-password" placeholder="••••••••" minlength="8" required autocomplete="new-password">
+          <span class="form-hint">${t('auth.passwordMin')}</span>
+        </div>
+        <div class="form-group">
+          <label class="form-label">${t('auth.confirmPassword')}</label>
+          <input type="password" class="form-input" id="signup-confirm-password" placeholder="••••••••" minlength="8" required autocomplete="new-password">
+        </div>
+      </div>
+
+      <button type="submit" class="btn btn-primary" id="btn-signup-submit" style="width: 100%; margin-bottom: var(--space-4);">
+        ${t('auth.createAccount')}
+      </button>
+
+      <p style="text-align: center; font-size: var(--text-xs); color: var(--text-muted);">
+        ${t('auth.alreadyAccount')}
+        <a href="#" onclick="event.preventDefault(); window.marketplaceSwitchAuthTab('login');" style="font-weight: bold;">
+          ${t('common.signIn')}
+        </a>
+      </p>
+    </form>
+  `;
+}
+
+function attachAuthEvents(container) {
+  const btnClose = container.querySelector('#btn-close-auth-modal');
+  if (btnClose) {
+    btnClose.addEventListener('click', () => {
+      window.marketplaceVendorIntent = false;
+      closeAuthModal();
+    });
+  }
+  container.addEventListener('click', (e) => {
+    if (e.target === container) {
+      window.marketplaceVendorIntent = false;
+      closeAuthModal();
+    }
+  });
+
+  const tabBtns = container.querySelectorAll('.tab-btn');
+  tabBtns.forEach(btn => {
+    btn.addEventListener('click', () => {
+      authTab = btn.dataset.atab;
+      renderAuthModal(container);
+    });
+  });
+
+  // Decorate every password input (login, signup, confirm) with an eye toggle.
+  initPasswordToggles(container);
+
+  // Tab switch helper used by inline links
+  window.marketplaceSwitchAuthTab = (tab) => {
+    authTab = tab === 'signup' ? 'signup' : 'login';
+    renderAuthModal(container);
+  };
+
+  // Password reset is not configured server-side; show an honest message.
+  window.marketplaceForgotPassword = () => {
+    showToast(t('toast.resetUnavailable'), t('toast.resetUnavailableMsg'), 'info');
+  };
+
+  // Unified login: account type is resolved by the auth service
+  window.marketplaceSubmitLogin = async () => {
+    const identifier = document.getElementById('login-identifier')?.value.trim() || '';
+    const password = document.getElementById('login-password')?.value || '';
+    const remember = document.getElementById('login-remember')?.checked || false;
+    const btn = document.getElementById('btn-login-submit');
+    if (!identifier || !password) {
+      showToast(t('toast.missingFields'), t('toast.missingFieldsMsg'), 'error');
+      return;
+    }
+
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = t('auth.signingIn');
+    }
+
+    try {
+      const user = await authenticate(identifier, password, remember);
+      closeAuthModal();
+      if (user.role === 'ADMIN') {
+        window.marketplaceNavigate('/admin');
+        showToast(t('toast.adminVerified'), t('toast.adminVerifiedMsg'), 'success');
+      } else if (consumeVendorIntent()) {
+        window.marketplaceNavigate('/account?hub=apply');
+        showToast(t('toast.signedIn'), t('toast.signedInMsg', { name: user.first_name || user.username }), 'success');
+      } else {
+        window.marketplaceNavigate('/account');
+        showToast(t('toast.signedIn'), t('toast.signedInMsg', { name: user.first_name || user.username }), 'success');
+      }
+    } catch (err) {
+      if (err.message === 'ERR_LOCKED') {
+        showToast(t('toast.accountLocked'), t('toast.accountLockedMsg'), 'error');
+      } else {
+        showToast(t('toast.invalidCredentials'), t('toast.invalidCredentialsMsg'), 'error');
+      }
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = t('common.signIn');
+      }
+    }
+  };
+
+  // Unified registration (always creates role = USER)
+  window.marketplaceSubmitSignup = async () => {
+    const fullName = document.getElementById('signup-full-name')?.value.trim() || '';
+    const email = document.getElementById('signup-email')?.value.trim() || '';
+    const phone = document.getElementById('signup-phone')?.value.trim() || '';
+    const username = document.getElementById('signup-username')?.value.trim() || '';
+    const password = document.getElementById('signup-password')?.value || '';
+    const confirmPassword = document.getElementById('signup-confirm-password')?.value || '';
+    const btn = document.getElementById('btn-signup-submit');
+
+    try {
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = t('auth.creatingAccount');
+      }
+      const user = await registerUser({ fullName, email, phone, username, password, confirmPassword });
+      closeAuthModal();
+      if (consumeVendorIntent()) {
+        window.marketplaceNavigate('/account?hub=apply');
+      } else {
+        window.marketplaceNavigate('/account');
+      }
+      showToast(t('toast.accountCreated'), t('toast.accountCreatedMsg', { name: user.first_name || user.username }), 'success');
+    } catch (err) {
+      const code = err.message;
+      const map = {
+        ERR_MISSING_FIELDS: ['toast.missingFields', 'toast.missingFieldsMsg'],
+        ERR_FULLNAME_REQUIRED: ['toast.requiredFullName', 'toast.requiredFullNameMsg'],
+        ERR_EMAIL_REQUIRED: ['toast.requiredEmail', 'toast.requiredEmailMsg'],
+        ERR_PHONE_REQUIRED: ['toast.requiredPhone', 'toast.requiredPhoneMsg'],
+        ERR_USERNAME_REQUIRED: ['toast.requiredUsername', 'toast.requiredUsernameMsg'],
+        ERR_PASSWORD_REQUIRED: ['toast.requiredPassword', 'toast.requiredPasswordMsg'],
+        ERR_INVALID_EMAIL: ['toast.invalidEmail', 'toast.invalidEmailMsg'],
+        ERR_INVALID_PHONE: ['toast.invalidPhone', 'toast.invalidPhoneMsg'],
+        ERR_USERNAME_TOO_SHORT: ['toast.usernameTooShort', 'toast.usernameTooShortMsg'],
+        ERR_USERNAME_INVALID: ['toast.usernameInvalid', 'toast.usernameInvalidMsg'],
+        ERR_WEAK_PASSWORD: ['toast.weakPassword', 'toast.weakPasswordMsg'],
+        ERR_PASSWORD_MISMATCH: ['toast.passwordMismatch', 'toast.passwordMismatchMsg'],
+        ERR_FULLNAME_TWO_PARTS: ['toast.fullNameTwoParts', 'toast.fullNameTwoPartsMsg'],
+        ERR_RESERVED_USERNAME: ['toast.reservedUsername', 'toast.reservedUsernameMsg'],
+        ERR_EMAIL_TAKEN: ['toast.emailTaken', 'toast.emailTakenMsg'],
+        ERR_USERNAME_TAKEN: ['toast.usernameTaken', 'toast.usernameTakenMsg'],
+        ERR_REGISTRATION_FAILED: ['toast.registrationFailed', 'toast.registrationFailedMsg']
+      };
+      const [titleKey, msgKey] = map[code] || ['toast.registrationFailed', 'toast.registrationFailedMsg'];
+      showToast(t(titleKey), t(msgKey), 'error');
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = t('auth.createAccount');
+      }
+    }
+  };
+}
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+// ---- Google Sign-In (Continue with Google) --------------------------------
+// Uses Google Identity Services (official Google button + OAuth 2.0/OIDC).
+// The returned ID token is cryptographically verified (JWKS) in auth.js.
+
+function mountGoogleButton() {
+  const container = document.getElementById('google-signin-button');
+  const divider = document.getElementById('google-auth-divider');
+  const wrapper = document.getElementById('google-signin-container');
+  const clientId = getGoogleClientId();
+  const ready = !!clientId && typeof window.google !== 'undefined' && !!window.google.accounts?.id;
+
+  if (!container) return;
+  if (!ready) {
+    if (divider) divider.style.display = 'none';
+    if (wrapper) wrapper.style.display = 'none';
+    return;
+  }
+  if (divider) divider.style.display = '';
+  if (wrapper) wrapper.style.display = '';
+
+  if (googleInitializedClientId !== clientId) {
+    window.google.accounts.id.initialize({
+      client_id: clientId,
+      auto_select: false,
+      ux_mode: 'popup',
+      callback: handleGoogleCredential
+    });
+    googleInitializedClientId = clientId;
+  }
+
+  const width = Math.max(240, Math.min(container.clientWidth || 380, 400));
+  window.google.accounts.id.renderButton(container, {
+    theme: store.get('theme') === 'dark' ? 'filled_black' : 'outline',
+    size: 'large',
+    text: 'continue_with',
+    shape: 'rectangular',
+    logo_alignment: 'left',
+    width
+  });
+}
+
+async function handleGoogleCredential(response) {
+  if (!response) return;
+  // User closed the popup or denied consent: return cleanly to the Sign In form.
+  if (!response.credential) {
+    const code = response.error || '';
+    if (code && !['popup_closed_by_user', 'access_denied', 'user_closed'].includes(code)) {
+      showToast(t('toast.googleError'), t('toast.googleErrorMsg'), 'error');
+    }
+    return;
+  }
+
+  const clientId = getGoogleClientId();
+  if (!clientId) {
+    showToast(t('toast.googleUnavailable'), t('toast.googleUnavailableMsg'), 'error');
+    return;
+  }
+
+  try {
+    const result = await signInWithGoogle(response.credential);
+    closeAuthModal();
+    completeGoogleLogin(result.user);
+  } catch (err) {
+    const code = err.message;
+    const map = {
+      ERR_GOOGLE_DISABLED: ['toast.accountDisabled', 'toast.accountDisabledMsg'],
+      ERR_GOOGLE_UNAVAILABLE: ['toast.googleUnavailable', 'toast.googleUnavailableMsg'],
+      ERR_GOOGLE_VERIFY_FAILED: ['toast.googleError', 'toast.googleErrorMsg']
+    };
+    const [titleKey, msgKey] = map[code] || ['toast.googleError', 'toast.googleErrorMsg'];
+    showToast(t(titleKey), t(msgKey), 'error');
+  }
+}
+
+function completeGoogleLogin(user) {
+  if (user.role === 'ADMIN') {
+    window.marketplaceNavigate('/admin');
+    showToast(t('toast.adminVerified'), t('toast.adminVerifiedMsg'), 'success');
+  } else if (consumeVendorIntent()) {
+    window.marketplaceNavigate('/account?hub=apply');
+    showToast(t('toast.signedIn'), t('toast.signedInMsg', { name: user.first_name || user.username }), 'success');
+  } else {
+    window.marketplaceNavigate('/account');
+    showToast(t('toast.signedIn'), t('toast.signedInMsg', { name: user.first_name || user.username }), 'success');
+  }
+}
+
+// Re-mount the Google button if the GIS script finishes loading while the
+// modal is already open.
+document.addEventListener('googleauth:ready', () => {
+  if (document.getElementById('google-signin-button')) mountGoogleButton();
+});

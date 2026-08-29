@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+.env
+marketplace.db
+marketplace.db-shm
+marketplace.db-wal
+.git/
+.vscode/

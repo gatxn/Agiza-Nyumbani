@@ -1,0 +1,30 @@
+# Render Blueprint — deploy via Render dashboard: New + -> Blueprint,
+# point it at this repo, and it reads this file automatically.
+#
+# Data lives in external Supabase Postgres (DATABASE_URL), not on Render's
+# disk — that's what makes it safe to scale this service to multiple
+# instances later (Render dashboard -> this service -> Settings -> Scaling).
+
+services:
+  - type: web
+    name: agiza-nyumbani-api
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free
+    region: frankfurt
+    healthCheckPath: /api/config
+    envVars:
+      - key: HOST
+        value: 0.0.0.0
+      - key: DATABASE_URL
+        sync: false
+      - key: COOKIE_SECRET
+        sync: false
+      - key: COOKIE_SECURE
+        value: "1"
+      - key: CORS_ORIGINS
+        value: https://YOUR-NETLIFY-SITE.netlify.app
+      - key: DB_POOL_MIN_SIZE
+        value: "2"
+      - key: DB_POOL_MAX_SIZE
+        value: "10"
