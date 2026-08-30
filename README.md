@@ -71,14 +71,40 @@ Once signed in, a normal `USER` account can switch between **Customer** and **Ve
 
 ### Deploying for production / at scale
 
-See [Dockerfile](Dockerfile), [fly.toml](fly.toml), and [_redirects](_redirects)
-— the backend runs as a container (any host that runs containers works; Fly.io
-config is included) with `DATABASE_URL` pointing at a managed Postgres, and the
-static frontend (e.g. on Netlify) proxies `/api/*` and `/images/*` to it so the
-browser only ever sees one origin. Because the database is no longer a local
-SQLite file, the backend container can safely run as multiple replicas behind
-a load balancer — `min_machines_running` in `fly.toml` (or your host's
-equivalent) is the actual scaling knob.
+See [Dockerfile](Dockerfile), [render.yaml](render.yaml), [netlify.toml](netlify.toml),
+and [_redirects](_redirects) — the backend runs as a container (any host that
+runs containers works; a ready-made Render Blueprint is included) with
+`DATABASE_URL` pointing at a managed Postgres, and the static frontend (on
+Netlify) proxies `/api/*` and `/images/*` to it so the browser only ever sees
+one origin. Because the database is no longer a local SQLite file, the backend
+container can safely run as multiple replicas behind a load balancer —
+Render's **Scaling** tab on the service (or your host's equivalent) is the
+actual scaling knob.
+
+---
+
+## ☁️ Live Deployment & Infrastructure
+
+This project is deployed across three platforms. **All are currently on free
+tiers — nothing is being paid for today** — but each free tier has a
+real-world catch worth knowing about before this handles real traffic.
+
+| Platform | Role | URL | Cost today | What triggers a paid upgrade |
+| --- | --- | --- | --- | --- |
+| **Netlify** | Static frontend (this repo's `index.html` / `static/`) + proxies `/api/*` and `/images/*` to the backend | `https://agizanyumbani.netlify.app` | Free | Only at real scale (high traffic / team features) — Pro tier from ~$19/mo |
+| **Render** | Backend API (`agiza-nyumbani-api`, Frankfurt region) — runs the Docker container from this repo | `https://agiza-nyumbani-api.onrender.com` | Free | Free instance **sleeps after 15 min idle** (next request waits ~30-60s to wake it) and is capped at 512MB RAM / shared CPU. For always-on with no cold starts: **Starter plan, $7/mo** |
+| **Supabase** | PostgreSQL database (`eu-west-1` / Ireland) | Managed via [supabase.com](https://supabase.com) dashboard, not a browser URL | Free | Free project **pauses after 7 days with zero activity** (needs a manual "resume" click in the dashboard) and is capped at 500MB storage / limited compute. For no pausing + real capacity + daily backups: **Pro plan, from $25/mo** |
+| **GitHub** | Source code (`gatxn/Agiza-Nyumbani`) — Netlify and Render both auto-deploy from pushes to `main` | `https://github.com/gatxn/Agiza-Nyumbani` | Free | Not a concern at this project's scale |
+
+**Realistic minimum to remove both free-tier gotchas (sleeping + pausing) and
+be genuinely production-ready: ~$32/month** (Render Starter $7 + Supabase Pro
+$25). Not required to keep the site working today — only relevant once this
+needs to reliably serve real visitors without a wake-up delay.
+
+**Where secrets live** (never in this repo — set directly in each platform's
+dashboard):
+- Render → `agiza-nyumbani-api` → **Environment** tab: `DATABASE_URL`, `COOKIE_SECRET`
+- Supabase → **Project Settings** → **Database**: the database password itself (rotate it here if it's ever exposed)
 
 ---
 
