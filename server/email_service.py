@@ -58,6 +58,11 @@ def send_otp_email(to_email: str, first_name: str, code: str) -> None:
         headers={
             "Authorization": f"Bearer {settings.resend_api_key}",
             "Content-Type": "application/json",
+            "Accept": "application/json",
+            # Cloudflare (in front of Resend's API) blocks Python urllib's
+            # default User-Agent as a bot signature — a normal-looking one
+            # gets through fine (verified: identical request via curl works).
+            "User-Agent": "Mozilla/5.0 (compatible; AgizaNyumbaniServer/1.0)",
         },
     )
     try:
