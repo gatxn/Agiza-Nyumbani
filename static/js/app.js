@@ -202,8 +202,8 @@ function renderAppStructure() {
     <footer style="background: var(--bg-surface); border-top: 1px solid var(--border-color); padding: var(--space-8) var(--space-6); margin-top: auto;">
       <div class="container flex justify-between items-center flex-wrap gap-4" style="font-size: var(--text-xs); color: var(--text-muted);">
         <div class="flex items-center gap-3">
-          <div style="width: 28px; height: 28px; border-radius: var(--radius-md); background: var(--primary); color: var(--on-primary); display: flex; align-items: center; justify-content: center; font-weight: bold;">
-            M
+          <div style="width: 28px; height: 28px; border-radius: var(--radius-md); overflow: hidden; flex-shrink: 0;">
+            <img src="/images/954411346116475737.jpg" alt="Agiza Nyumbani logo" style="width: 100%; height: 100%; object-fit: cover;">
           </div>
           <div>
             <strong>Agiza Nyumbani</strong> • ${t('footer.tagline')}
@@ -249,7 +249,7 @@ function renderHeader() {
       <!-- Brand Logo -->
       <a href="#" class="brand-logo" onclick="event.preventDefault(); window.marketplaceNavigateHome();">
         <div class="brand-icon-box">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
+          <img src="/images/954411346116475737.jpg" alt="Agiza Nyumbani logo">
         </div>
         <div class="brand-name">Agiza<span>Nyumbani</span></div>
       </a>
