@@ -1,0 +1,5 @@
+# Static SPA, no build step — publish the repo root as-is (index.html,
+# static/, _redirects). The Python backend (server/, Dockerfile) is ignored
+# by Netlify; that half deploys separately to Render.
+[build]
+  publish = "."
