@@ -73,6 +73,8 @@ export const api = {
   // Auth -------------------------------------------------------------------
   auth: {
     register: (data) => request('POST', `${BASE}/auth/register`, data),
+    verifyOtp: (email, code) => request('POST', `${BASE}/auth/verify-otp`, { email, code }),
+    resendOtp: (email) => request('POST', `${BASE}/auth/resend-otp`, { email }),
     login: (data) => request('POST', `${BASE}/auth/login`, data),
     logout: () => request('POST', `${BASE}/auth/logout`),
     google: (credential) => request('POST', `${BASE}/auth/google`, { credential }),

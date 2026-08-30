@@ -262,6 +262,18 @@ CREATE TABLE IF NOT EXISTS login_attempts (
 
 CREATE INDEX IF NOT EXISTS idx_login_attempts_identifier ON login_attempts(identifier);
 
+-- Email OTP verification (registration). code_hash, never the plaintext code.
+CREATE TABLE IF NOT EXISTS email_otps (
+  id         TEXT PRIMARY KEY,
+  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  code_hash  TEXT NOT NULL,
+  attempts   INTEGER NOT NULL DEFAULT 0,
+  expires_at BIGINT NOT NULL,
+  created_at BIGINT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_email_otps_user ON email_otps(user_id);
+
 CREATE TABLE IF NOT EXISTS promo_codes (
   code       TEXT PRIMARY KEY,
   discount_pct INTEGER NOT NULL,

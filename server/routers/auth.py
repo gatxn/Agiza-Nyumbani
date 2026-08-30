@@ -9,11 +9,13 @@ from pydantic import ValidationError
 
 from ..config import settings
 from ..db import PgConnection, new_id, row_to_dict, utcnow_iso
-from ..schemas import GoogleAuthIn, LoginIn, ProfileUpdateIn, RegisterIn
+from ..email_service import EmailSendError, send_otp_email
+from ..schemas import GoogleAuthIn, LoginIn, ProfileUpdateIn, RegisterIn, ResendOtpIn, VerifyOtpIn
 from ..security import (
     COOKIE_NAME,
     check_lockout,
     clear_login_failures,
+    create_email_otp,
     create_session,
     delete_session,
     get_current_user,
@@ -21,6 +23,7 @@ from ..security import (
     hash_password,
     public_user_payload,
     record_login_failure,
+    verify_email_otp,
     verify_password,
 )
 
@@ -47,7 +50,7 @@ def _refresh_last_used(conn: PgConnection, user_id: str) -> None:
 
 
 @router.post("/register", status_code=201)
-def register(body: RegisterIn, request: Request, response: Response, conn: PgConnection = Depends(get_db)):
+def register(body: RegisterIn, conn: PgConnection = Depends(get_db)):
     email = body.email.lower().strip()
     if conn.execute("SELECT 1 FROM users WHERE email = ?", (email,)).fetchone():
         raise HTTPException(status_code=409, detail="An account with this email already exists.")
@@ -65,15 +68,56 @@ def register(body: RegisterIn, request: Request, response: Response, conn: PgCon
                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (user_id, body.username, email, "USER", salt, pwd_hash, "LOCAL",
              "", body.first_name, body.last_name, body.phone, "CUSTOMER",
-             "NOT_VENDOR", 1, 1, now, now),
+             "NOT_VENDOR", 0, 1, now, now),
         )
     except psycopg.errors.IntegrityError as exc:
         raise HTTPException(status_code=409, detail="Could not create account. Please try again.") from exc
 
-    user = row_to_dict(conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone())
-    token, expires, ttl = create_session(conn, user, remember=False, request=request)
+    # No session yet — the account only becomes usable once the emailed code
+    # is verified (see /verify-otp). If the send itself fails, the account
+    # still exists; /resend-otp lets them retry without re-registering.
+    code = create_email_otp(conn, user_id)
+    try:
+        send_otp_email(email, body.first_name, code)
+    except EmailSendError as exc:
+        print(f"[auth.register] Failed to send OTP email to {email}: {exc}")
+
+    return {"pending_verification": True, "email": email}
+
+
+@router.post("/verify-otp")
+def verify_otp(body: VerifyOtpIn, request: Request, response: Response, conn: PgConnection = Depends(get_db)):
+    email = body.email.lower().strip()
+    user = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+    if user is None:
+        raise HTTPException(status_code=404, detail="Account not found.")
+
+    if not user["is_verified"]:
+        verify_email_otp(conn, user["id"], body.code)  # raises on wrong/expired/exhausted
+        conn.execute("UPDATE users SET is_verified = 1, updated_at = ? WHERE id = ?", (utcnow_iso(), user["id"]))
+        conn.commit()
+        user = conn.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
+
+    token, expires, ttl = create_session(conn, dict(user), remember=False, request=request)
     _set_session_cookie(response, token, ttl)
-    return {"user": public_user_payload(user, conn)}
+    return {"user": public_user_payload(dict(user), conn)}
+
+
+@router.post("/resend-otp")
+def resend_otp(body: ResendOtpIn, conn: PgConnection = Depends(get_db)):
+    email = body.email.lower().strip()
+    user = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+    if user is None or user["is_verified"]:
+        # Never reveal whether an email is registered/already verified.
+        return {"ok": True}
+
+    code = create_email_otp(conn, user["id"])  # raises 429 if resent too recently
+    try:
+        send_otp_email(email, user["first_name"], code)
+    except EmailSendError as exc:
+        print(f"[auth.resend_otp] Failed to send OTP email to {email}: {exc}")
+        raise HTTPException(status_code=503, detail="Could not send the verification email. Please try again shortly.") from exc
+    return {"ok": True}
 
 
 @router.post("/login")
@@ -94,6 +138,9 @@ def login(body: LoginIn, request: Request, response: Response, conn: PgConnectio
 
     if not user["is_active"]:
         raise HTTPException(status_code=403, detail="This account has been suspended.")
+
+    if not user["is_verified"]:
+        raise HTTPException(status_code=403, detail="Please verify your email before signing in.")
 
     clear_login_failures(conn, identifier)
     token, expires, ttl = create_session(conn, dict(user), remember=body.remember, request=request)

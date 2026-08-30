@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from fastapi import Depends, HTTPException, Request, status
 
 from .config import settings
-from .db import PgConnection, get_pool, now_ms, row_to_dict, vendor_category_ids, vendor_category_names
+from .db import PgConnection, get_pool, new_id, now_ms, row_to_dict, vendor_category_ids, vendor_category_names
 
 PBKDF2_ITERATIONS = 150000
 PBKDF2_DIGEST = "sha256"
@@ -121,6 +121,65 @@ def record_login_failure(conn: PgConnection, identifier: str) -> None:
 
 def clear_login_failures(conn: PgConnection, identifier: str) -> None:
     conn.execute("DELETE FROM login_attempts WHERE identifier = ?", (identifier.lower(),))
+    conn.commit()
+
+
+# ---------------------------------------------------------------------------
+# Email OTP verification (registration)
+# ---------------------------------------------------------------------------
+
+def _generate_otp_code() -> str:
+    return "".join(str(secrets.randbelow(10)) for _ in range(6))
+
+
+def _hash_otp(code: str) -> str:
+    return hashlib.sha256(code.encode("utf-8")).hexdigest()
+
+
+def create_email_otp(conn: PgConnection, user_id: str) -> str:
+    """Generates and stores a fresh OTP for user_id, enforcing the resend
+    cooldown against the most recently issued code. Returns the plaintext
+    code (the only place it ever exists outside the sender's inbox)."""
+    last = conn.execute(
+        "SELECT created_at FROM email_otps WHERE user_id = ? ORDER BY created_at DESC LIMIT 1",
+        (user_id,),
+    ).fetchone()
+    if last:
+        elapsed = (now_ms() - last["created_at"]) / 1000
+        if elapsed < settings.otp_resend_cooldown_seconds:
+            wait = int(settings.otp_resend_cooldown_seconds - elapsed)
+            raise HTTPException(status_code=429, detail=f"Please wait {wait}s before requesting another code.")
+
+    code = _generate_otp_code()
+    now = now_ms()
+    conn.execute(
+        "INSERT INTO email_otps (id, user_id, code_hash, attempts, expires_at, created_at) VALUES (?,?,?,?,?,?)",
+        (new_id("otp"), user_id, _hash_otp(code), 0, now + settings.otp_ttl_seconds * 1000, now),
+    )
+    conn.commit()
+    return code
+
+
+def verify_email_otp(conn: PgConnection, user_id: str, submitted_code: str) -> None:
+    """Raises HTTPException on any failure (expired, wrong, exhausted); returns
+    normally only when the code is correct and still valid."""
+    row = conn.execute(
+        "SELECT * FROM email_otps WHERE user_id = ? ORDER BY created_at DESC LIMIT 1",
+        (user_id,),
+    ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=400, detail="No verification code found. Please request a new one.")
+    if row["expires_at"] <= now_ms():
+        raise HTTPException(status_code=400, detail="This code has expired. Please request a new one.")
+    if row["attempts"] >= settings.otp_max_attempts:
+        raise HTTPException(status_code=429, detail="Too many incorrect attempts. Please request a new code.")
+
+    if not hmac.compare_digest(_hash_otp((submitted_code or "").strip()), row["code_hash"]):
+        conn.execute("UPDATE email_otps SET attempts = attempts + 1 WHERE id = ?", (row["id"],))
+        conn.commit()
+        raise HTTPException(status_code=400, detail="Incorrect code. Please try again.")
+
+    conn.execute("DELETE FROM email_otps WHERE user_id = ?", (user_id,))
     conn.commit()
 
 

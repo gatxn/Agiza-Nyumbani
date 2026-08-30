@@ -43,6 +43,15 @@ class GoogleAuthIn(BaseModel):
     credential: str = Field(min_length=20)
 
 
+class VerifyOtpIn(BaseModel):
+    email: str = Field(min_length=3, max_length=120)
+    code: str = Field(min_length=6, max_length=6, pattern="^[0-9]{6}$")
+
+
+class ResendOtpIn(BaseModel):
+    email: str = Field(min_length=3, max_length=120)
+
+
 class ProfileUpdateIn(BaseModel):
     first_name: Optional[str] = Field(default=None, max_length=60)
     last_name: Optional[str] = Field(default=None, max_length=60)

@@ -85,7 +85,7 @@ actual scaling knob.
 
 ## ☁️ Live Deployment & Infrastructure
 
-This project is deployed across three platforms. **All are currently on free
+This project is deployed across four platforms. **All are currently on free
 tiers — nothing is being paid for today** — but each free tier has a
 real-world catch worth knowing about before this handles real traffic.
 
@@ -94,6 +94,7 @@ real-world catch worth knowing about before this handles real traffic.
 | **Netlify** | Static frontend (this repo's `index.html` / `static/`) + proxies `/api/*` and `/images/*` to the backend | `https://agizanyumbani.netlify.app` | Free | Only at real scale (high traffic / team features) — Pro tier from ~$19/mo |
 | **Render** | Backend API (`agiza-nyumbani-api`, Frankfurt region) — runs the Docker container from this repo | `https://agiza-nyumbani-api.onrender.com` | Free | Free instance **sleeps after 15 min idle** (next request waits ~30-60s to wake it) and is capped at 512MB RAM / shared CPU. For always-on with no cold starts: **Starter plan, $7/mo** |
 | **Supabase** | PostgreSQL database (`eu-west-1` / Ireland) | Managed via [supabase.com](https://supabase.com) dashboard, not a browser URL | Free | Free project **pauses after 7 days with zero activity** (needs a manual "resume" click in the dashboard) and is capped at 500MB storage / limited compute. For no pausing + real capacity + daily backups: **Pro plan, from $25/mo** |
+| **Resend** | Sends the registration OTP verification emails | Managed via [resend.com](https://resend.com) dashboard | Free | Capped at 3,000 emails/month, 100/day — plenty until real volume. Paid tiers scale from there |
 | **GitHub** | Source code (`gatxn/Agiza-Nyumbani`) — Netlify and Render both auto-deploy from pushes to `main` | `https://github.com/gatxn/Agiza-Nyumbani` | Free | Not a concern at this project's scale |
 
 **Realistic minimum to remove both free-tier gotchas (sleeping + pausing) and
@@ -103,8 +104,31 @@ needs to reliably serve real visitors without a wake-up delay.
 
 **Where secrets live** (never in this repo — set directly in each platform's
 dashboard):
-- Render → `agiza-nyumbani-api` → **Environment** tab: `DATABASE_URL`, `COOKIE_SECRET`
+- Render → `agiza-nyumbani-api` → **Environment** tab: `DATABASE_URL`, `COOKIE_SECRET`, `RESEND_API_KEY`
 - Supabase → **Project Settings** → **Database**: the database password itself (rotate it here if it's ever exposed)
+- Resend → **API Keys**: rotate/revoke the key there if it's ever exposed
+
+---
+
+## ✉️ Email OTP Verification
+
+New registrations require verifying a 6-digit code emailed to the address
+they signed up with before the account can be used — `POST /api/auth/register`
+creates the account (`is_verified = 0`) and sends the code, but does **not**
+start a session; `POST /api/auth/verify-otp` checks the code and only then
+logs them in. Logging in against an unverified account is blocked with a
+clear error until they complete (or resend) verification. Codes expire after
+10 minutes, allow 5 incorrect attempts before requiring a fresh one, and
+resends are rate-limited to once per 60 seconds — all configurable via
+`OTP_TTL_SECONDS` / `OTP_MAX_ATTEMPTS` / `OTP_RESEND_COOLDOWN_SECONDS`.
+
+Google Sign-In accounts skip this entirely — Google has already verified
+that email, so those are marked verified immediately. The four seeded demo
+accounts are also pre-verified.
+
+Without `RESEND_API_KEY` configured, the code is printed to the server log
+instead of emailed — useful for local dev, but the deployed instance always
+has a real key set so real users actually receive their code.
 
 ---
 

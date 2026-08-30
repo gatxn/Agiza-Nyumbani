@@ -78,6 +78,15 @@ class Settings:
         self.google_client_id: str = env.get("GOOGLE_CLIENT_ID", "").strip()
         self.google_client_secret: str = env.get("GOOGLE_CLIENT_SECRET", "").strip()
 
+        # Email OTP verification (registration). Without RESEND_API_KEY set,
+        # the code is written to the server log instead of emailed — fine for
+        # local dev, never acceptable in production (see email_service.py).
+        self.resend_api_key: str = env.get("RESEND_API_KEY", "").strip()
+        self.resend_from_email: str = env.get("RESEND_FROM_EMAIL", "Agiza Nyumbani <onboarding@resend.dev>").strip()
+        self.otp_ttl_seconds: int = int(os.getenv("OTP_TTL_SECONDS", "600"))
+        self.otp_max_attempts: int = int(os.getenv("OTP_MAX_ATTEMPTS", "5"))
+        self.otp_resend_cooldown_seconds: int = int(os.getenv("OTP_RESEND_COOLDOWN_SECONDS", "60"))
+
         # Payment gateway. Built-in provider "sandbox" requires no credentials
         # and is used for local development. A real provider (e.g. flutterwave,
         # paystack) can be plugged in via server/payments.py once credentials

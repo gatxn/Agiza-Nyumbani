@@ -105,9 +105,10 @@ export async function registerUser({ fullName, email, phone, username, password,
       password,
       phone: phoneTrim,
     });
-    store.set('currentUser', res.user);
-    store.set('session', { role: res.user.role });
-    return res.user;
+    // No session yet — registration now requires email OTP verification
+    // before the account is usable. The caller (auth-modal) shows the OTP
+    // entry step next; store.currentUser is only set once verifyOtp succeeds.
+    return { pendingVerification: true, email: res.email };
   } catch (e) {
     if (e instanceof ApiError) {
       if (e.status === 409) {
@@ -129,6 +130,33 @@ export async function registerUser({ fullName, email, phone, username, password,
   }
 }
 
+// ---- Email OTP verification --------------------------------------------------
+
+export async function verifyOtp(email, code) {
+  try {
+    const res = await api.auth.verifyOtp(email, code);
+    store.set('currentUser', res.user);
+    store.set('session', { role: res.user.role });
+    return res.user;
+  } catch (e) {
+    if (e instanceof ApiError) {
+      if (e.status === 404) throw new Error('ERR_OTP_ACCOUNT_NOT_FOUND');
+      if (e.status === 429) throw new Error('ERR_OTP_RATE_LIMITED');
+      throw new Error('ERR_OTP_INVALID');
+    }
+    throw new Error('ERR_OTP_INVALID');
+  }
+}
+
+export async function resendOtp(email) {
+  try {
+    await api.auth.resendOtp(email);
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 429) throw new Error('ERR_OTP_RATE_LIMITED');
+    throw new Error('ERR_OTP_RESEND_FAILED');
+  }
+}
+
 // ---- Authentication ----------------------------------------------------------
 
 export async function authenticate(identifier, password, remember = false) {
@@ -145,7 +173,11 @@ export async function authenticate(identifier, password, remember = false) {
   } catch (e) {
     if (e instanceof ApiError) {
       if (e.status === 429) throw new Error('ERR_LOCKED');
-      if (e.status === 403) throw new Error('ERR_ACCOUNT_DISABLED');
+      if (e.status === 403) {
+        const detail = String(e.detail || '').toLowerCase();
+        if (detail.includes('verify')) throw new Error('ERR_EMAIL_NOT_VERIFIED');
+        throw new Error('ERR_ACCOUNT_DISABLED');
+      }
       if (e.status === 401) throw new Error('ERR_INVALID_CREDENTIALS');
     }
     throw new Error('ERR_INVALID_CREDENTIALS');

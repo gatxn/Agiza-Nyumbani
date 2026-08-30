@@ -28,3 +28,5 @@ services:
         value: "2"
       - key: DB_POOL_MAX_SIZE
         value: "10"
+      - key: RESEND_API_KEY
+        sync: false

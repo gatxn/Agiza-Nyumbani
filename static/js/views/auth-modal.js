@@ -9,11 +9,18 @@
 import { store } from '../state.js';
 import { t } from '../i18n.js';
 import { showToast, getGoogleClientId } from '../app.js';
-import { authenticate, registerUser, signInWithGoogle } from '../auth.js';
+import { authenticate, registerUser, resendOtp, signInWithGoogle, verifyOtp } from '../auth.js';
 import { initPasswordToggles } from '../password-toggle.js';
 
 let authTab = 'login'; // 'login' | 'signup'
 let googleInitializedClientId = ''; // GIS initialized once per client id
+
+// Set to an email address whenever the modal should show the OTP entry step
+// instead of the login/signup tabs (fresh registration, or a login attempt
+// against a not-yet-verified account). Cleared on success or modal close.
+let otpPendingEmail = null;
+let otpResendCooldownUntil = 0; // epoch ms; 0 = resend is available now
+let otpCooldownTimer = null;
 
 // When a guest starts from the hero "Become a Vendor" button, this flag keeps
 // the intent so a successful authentication continues to the vendor
@@ -26,6 +33,7 @@ function consumeVendorIntent() {
 
 export function openAuthModal(initialTab = 'login') {
   authTab = initialTab === 'signup' ? 'signup' : 'login';
+  otpPendingEmail = null;
 
   let modalBackdrop = document.getElementById('modal-auth');
   if (!modalBackdrop) {
@@ -46,9 +54,37 @@ export function closeAuthModal() {
     modalBackdrop.classList.remove('active');
     document.body.style.overflow = '';
   }
+  otpPendingEmail = null;
+  if (otpCooldownTimer) {
+    clearInterval(otpCooldownTimer);
+    otpCooldownTimer = null;
+  }
 }
 
 function renderAuthModal(container) {
+  if (otpPendingEmail) {
+    container.innerHTML = `
+      <div class="modal-content" style="max-width: 460px;">
+        <div class="modal-header">
+          <div>
+            <h2 class="modal-title" style="font-size: var(--text-lg);">${t('auth.verifyEmailTitle')}</h2>
+            <div style="font-size: var(--text-xs); color: var(--text-muted); margin-top: 2px;">
+              ${t('auth.verifyEmailDesc', { email: otpPendingEmail })}
+            </div>
+          </div>
+          <button class="modal-close" id="btn-close-auth-modal" title="${t('common.close')}">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+          </button>
+        </div>
+        <div class="modal-body">
+          ${renderOtpForm()}
+        </div>
+      </div>
+    `;
+    attachAuthEvents(container);
+    return;
+  }
+
   container.innerHTML = `
     <div class="modal-content" style="max-width: 500px;">
       <div class="modal-header">
@@ -79,6 +115,30 @@ function renderAuthModal(container) {
 
   attachAuthEvents(container);
   mountGoogleButton();
+}
+
+function renderOtpForm() {
+  return `
+    <form id="form-auth-otp" onsubmit="event.preventDefault(); window.marketplaceSubmitOtp();">
+      <div class="form-group">
+        <label class="form-label">${t('auth.otpCodeLabel')}</label>
+        <input type="text" class="form-input" id="otp-code" inputmode="numeric" pattern="[0-9]*" maxlength="6"
+               placeholder="000000" autofocus autocomplete="one-time-code"
+               style="letter-spacing: 8px; font-size: var(--text-xl); text-align: center; font-weight: bold;">
+      </div>
+
+      <button type="submit" class="btn btn-primary" id="btn-otp-submit" style="width: 100%; margin-bottom: var(--space-3);">
+        ${t('auth.verifyCode')}
+      </button>
+
+      <p style="text-align: center; font-size: var(--text-xs); color: var(--text-muted);">
+        ${t('auth.otpDidntGetIt')}
+        <a href="#" id="btn-otp-resend" onclick="event.preventDefault(); window.marketplaceResendOtp();" style="font-weight: bold;">
+          ${t('auth.otpResend')}
+        </a>
+      </p>
+    </form>
+  `;
 }
 
 function renderLoginForm() {
@@ -255,6 +315,13 @@ function attachAuthEvents(container) {
     } catch (err) {
       if (err.message === 'ERR_LOCKED') {
         showToast(t('toast.accountLocked'), t('toast.accountLockedMsg'), 'error');
+      } else if (err.message === 'ERR_EMAIL_NOT_VERIFIED') {
+        showToast(t('toast.emailNotVerified'), t('toast.emailNotVerifiedMsg'), 'info');
+        if (identifier.includes('@')) {
+          otpPendingEmail = identifier.toLowerCase();
+          renderAuthModal(container);
+          return;
+        }
       } else {
         showToast(t('toast.invalidCredentials'), t('toast.invalidCredentialsMsg'), 'error');
       }
@@ -280,14 +347,10 @@ function attachAuthEvents(container) {
         btn.disabled = true;
         btn.innerHTML = t('auth.creatingAccount');
       }
-      const user = await registerUser({ fullName, email, phone, username, password, confirmPassword });
-      closeAuthModal();
-      if (consumeVendorIntent()) {
-        window.marketplaceNavigate('/account?hub=apply');
-      } else {
-        window.marketplaceNavigate('/account');
-      }
-      showToast(t('toast.accountCreated'), t('toast.accountCreatedMsg', { name: user.first_name || user.username }), 'success');
+      const result = await registerUser({ fullName, email, phone, username, password, confirmPassword });
+      otpPendingEmail = result.email;
+      renderAuthModal(container);
+      showToast(t('toast.otpSent'), t('toast.otpSentMsg', { email: result.email }), 'info');
     } catch (err) {
       const code = err.message;
       const map = {
@@ -317,6 +380,94 @@ function attachAuthEvents(container) {
       }
     }
   };
+
+  // Email OTP verification step (fresh registration, or a login attempt
+  // against a not-yet-verified account).
+  window.marketplaceSubmitOtp = async () => {
+    const code = (document.getElementById('otp-code')?.value || '').trim();
+    const btn = document.getElementById('btn-otp-submit');
+    if (!/^[0-9]{6}$/.test(code)) {
+      showToast(t('toast.otpInvalidFormat'), t('toast.otpInvalidFormatMsg'), 'error');
+      return;
+    }
+
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = t('auth.verifyingCode');
+    }
+
+    try {
+      const user = await verifyOtp(otpPendingEmail, code);
+      otpPendingEmail = null;
+      closeAuthModal();
+      if (consumeVendorIntent()) {
+        window.marketplaceNavigate('/account?hub=apply');
+      } else {
+        window.marketplaceNavigate('/account');
+      }
+      showToast(t('toast.accountCreated'), t('toast.accountCreatedMsg', { name: user.first_name || user.username }), 'success');
+    } catch (err) {
+      const map = {
+        ERR_OTP_ACCOUNT_NOT_FOUND: ['toast.otpAccountNotFound', 'toast.otpAccountNotFoundMsg'],
+        ERR_OTP_RATE_LIMITED: ['toast.otpRateLimited', 'toast.otpRateLimitedMsg'],
+        ERR_OTP_INVALID: ['toast.otpInvalid', 'toast.otpInvalidMsg'],
+      };
+      const [titleKey, msgKey] = map[err.message] || ['toast.otpInvalid', 'toast.otpInvalidMsg'];
+      showToast(t(titleKey), t(msgKey), 'error');
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = t('auth.verifyCode');
+      }
+    }
+  };
+
+  window.marketplaceResendOtp = async () => {
+    if (Date.now() < otpResendCooldownUntil) return;
+    const link = document.getElementById('btn-otp-resend');
+    try {
+      await resendOtp(otpPendingEmail);
+      showToast(t('toast.otpResent'), t('toast.otpResentMsg'), 'success');
+      startOtpResendCooldown(link);
+    } catch (err) {
+      if (err.message === 'ERR_OTP_RATE_LIMITED') {
+        showToast(t('toast.otpRateLimited'), t('toast.otpRateLimitedMsg'), 'error');
+        startOtpResendCooldown(link);
+      } else {
+        showToast(t('toast.otpResendFailed'), t('toast.otpResendFailedMsg'), 'error');
+      }
+    }
+  };
+
+  // If we just switched into the OTP step, start it disabled to match the
+  // backend's own resend cooldown (avoids an immediate guaranteed 429).
+  if (otpPendingEmail && container.querySelector('#btn-otp-resend')) {
+    startOtpResendCooldown(container.querySelector('#btn-otp-resend'));
+  }
+}
+
+const OTP_RESEND_COOLDOWN_SECONDS = 60;
+
+function startOtpResendCooldown(link) {
+  if (!link) return;
+  otpResendCooldownUntil = Date.now() + OTP_RESEND_COOLDOWN_SECONDS * 1000;
+  if (otpCooldownTimer) clearInterval(otpCooldownTimer);
+
+  const tick = () => {
+    const remaining = Math.ceil((otpResendCooldownUntil - Date.now()) / 1000);
+    if (remaining <= 0) {
+      clearInterval(otpCooldownTimer);
+      otpCooldownTimer = null;
+      link.textContent = t('auth.otpResend');
+      link.style.pointerEvents = '';
+      link.style.opacity = '';
+    } else {
+      link.textContent = t('auth.otpResendCooldown', { seconds: remaining });
+      link.style.pointerEvents = 'none';
+      link.style.opacity = '0.6';
+    }
+  };
+  tick();
+  otpCooldownTimer = setInterval(tick, 1000);
 }
 
 function escapeHtml(str) {
