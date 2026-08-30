@@ -1,7 +1,13 @@
 """
 Application configuration.
 
-Secrets are read from a local .env file (never committed). Only the public
+Locally, secrets can come from a .env file (never committed) — python-dotenv
+loads it into the real process environment below. In every real deployment
+(Render, Docker, etc.) there is no .env file at all; secrets are injected
+directly as process environment variables instead. Every setting is read via
+os.getenv() so both paths work identically — nothing here should ever read
+from a hand-rolled file parser that only sees a literal .env file, since that
+silently ignores anything set the deployment-platform way. Only the public
 Google OAuth client ID is ever exposed to the browser. Everything else stays
 server-side.
 """
@@ -22,25 +28,8 @@ if load_dotenv:
     load_dotenv(ENV_PATH, override=False)
 
 
-def _load_env() -> dict:
-    """Minimal .env parser (used when python-dotenv is unavailable)."""
-    config = {}
-    try:
-        for line in ENV_PATH.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            key, _, value = line.partition("=")
-            config[key.strip()] = value.strip().strip('"').strip("'")
-    except OSError:
-        pass
-    return config
-
-
 class Settings:
     def __init__(self) -> None:
-        env = _load_env()
-
         # Server / deployment
         self.app_name: str = "Agiza Nyumbani Marketplace"
         self.debug: bool = os.getenv("DEBUG", "1").lower() in ("1", "true", "yes")
@@ -75,14 +64,14 @@ class Settings:
 
         # Google OAuth (public client id is the only value that reaches the
         # browser; the secret is only used for the optional server-side code flow).
-        self.google_client_id: str = env.get("GOOGLE_CLIENT_ID", "").strip()
-        self.google_client_secret: str = env.get("GOOGLE_CLIENT_SECRET", "").strip()
+        self.google_client_id: str = os.getenv("GOOGLE_CLIENT_ID", "").strip()
+        self.google_client_secret: str = os.getenv("GOOGLE_CLIENT_SECRET", "").strip()
 
         # Email OTP verification (registration). Without RESEND_API_KEY set,
         # the code is written to the server log instead of emailed — fine for
         # local dev, never acceptable in production (see email_service.py).
-        self.resend_api_key: str = env.get("RESEND_API_KEY", "").strip()
-        self.resend_from_email: str = env.get("RESEND_FROM_EMAIL", "Agiza Nyumbani <onboarding@resend.dev>").strip()
+        self.resend_api_key: str = os.getenv("RESEND_API_KEY", "").strip()
+        self.resend_from_email: str = os.getenv("RESEND_FROM_EMAIL", "Agiza Nyumbani <onboarding@resend.dev>").strip()
         self.otp_ttl_seconds: int = int(os.getenv("OTP_TTL_SECONDS", "600"))
         self.otp_max_attempts: int = int(os.getenv("OTP_MAX_ATTEMPTS", "5"))
         self.otp_resend_cooldown_seconds: int = int(os.getenv("OTP_RESEND_COOLDOWN_SECONDS", "60"))
@@ -92,9 +81,9 @@ class Settings:
         # paystack) can be plugged in via server/payments.py once credentials
         # are provided. Never ship real credentials here.
         self.payment_provider: str = os.getenv("PAYMENT_PROVIDER", "sandbox").lower()
-        self.payment_public_key: str = env.get("PAYMENT_PUBLIC_KEY", "").strip()
-        self.payment_secret_key: str = env.get("PAYMENT_SECRET_KEY", "").strip()
-        self.payment_webhook_secret: str = env.get("PAYMENT_WEBHOOK_SECRET", "").strip()
+        self.payment_public_key: str = os.getenv("PAYMENT_PUBLIC_KEY", "").strip()
+        self.payment_secret_key: str = os.getenv("PAYMENT_SECRET_KEY", "").strip()
+        self.payment_webhook_secret: str = os.getenv("PAYMENT_WEBHOOK_SECRET", "").strip()
 
         # Shipping & tax (authoritative server-side business rules, TZS).
         self.free_shipping_threshold: float = float(os.getenv("FREE_SHIPPING_THRESHOLD", "500000"))
