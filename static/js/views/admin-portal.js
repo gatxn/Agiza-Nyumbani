@@ -44,17 +44,6 @@ async function refreshAdminData() {
 }
 
 export async function renderAdminPortal(container) {
-  const dash = adminData.dashboard || {};
-  const pendingVendors = dash.pendingVendors || 0;
-  const approvedVendors = dash.vendors || 0;
-  const totalUsers = dash.users || 0;
-  const products = dash.products || 0;
-  const lowStock = dash.lowStock || 0;
-  const orders = dash.orders || 0;
-
-  const totalVolume = dash.revenue || 0;
-  const totalCommission = Math.round((totalVolume * 0.10) * 100) / 100;
-
   if (!adminDataLoaded) {
     container.innerHTML = `
       <div class="dashboard-layout">
@@ -73,9 +62,22 @@ export async function renderAdminPortal(container) {
       }
     }
     if (!container.isConnected) return;
-    renderAdminPortal(container);
-    return;
   }
+
+  renderAdminPortalBody(container);
+}
+
+function renderAdminPortalBody(container) {
+  const dash = adminData.dashboard || {};
+  const pendingVendors = dash.pendingVendors || 0;
+  const approvedVendors = dash.vendors || 0;
+  const totalUsers = dash.users || 0;
+  const products = dash.products || 0;
+  const lowStock = dash.lowStock || 0;
+  const orders = dash.orders || 0;
+
+  const totalVolume = dash.revenue || 0;
+  const totalCommission = Math.round((totalVolume * 0.10) * 100) / 100;
 
   container.innerHTML = `
     <div class="dashboard-layout">

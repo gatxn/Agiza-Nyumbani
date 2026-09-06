@@ -18,6 +18,31 @@ let activeCustomerTab = 'orders'; // 'orders' | 'bookings' | 'profile'
 let customerDataLoaded = false;
 
 export async function renderCustomerPortal(container) {
+  if (!customerDataLoaded) {
+    container.innerHTML = `
+      <div class="dashboard-layout">
+        <div style="text-align: center; padding: var(--space-12) var(--space-4); font-size: var(--text-xs); color: var(--text-muted);">
+          ${t('customer.loading')}
+        </div>
+      </div>
+    `;
+    try {
+      const [ordersRes, bookingsRes] = await Promise.all([api.orders.list(), api.bookings.list()]);
+      store.set('orders', ordersRes.orders || []);
+      store.set('bookings', bookingsRes.bookings || []);
+      customerDataLoaded = true;
+    } catch (err) {
+      if (window.showToast) {
+        showToast(t('toast.connectionError'), err.detail || err.message || '', 'error');
+      }
+    }
+    if (!container.isConnected) return;
+  }
+
+  renderCustomerPortalBody(container);
+}
+
+function renderCustomerPortalBody(container) {
   const user = store.get('currentUser');
   const orders = store.get('orders') || [];
   const bookings = store.get('bookings') || [];
@@ -42,35 +67,14 @@ export async function renderCustomerPortal(container) {
 
       <!-- Tab Content Area -->
       <div>
-        ${customerDataLoaded
-          ? (activeCustomerTab === 'orders' ? renderOrdersTab(orders)
-              : activeCustomerTab === 'bookings' ? renderBookingsTab(bookings)
-              : renderProfileTab(user))
-          : `
-            <div style="text-align: center; padding: var(--space-12) var(--space-4); font-size: var(--text-xs); color: var(--text-muted);">
-              ${t('customer.loading')}
-            </div>
-          `}
+        ${activeCustomerTab === 'orders' ? renderOrdersTab(orders)
+          : activeCustomerTab === 'bookings' ? renderBookingsTab(bookings)
+          : renderProfileTab(user)}
       </div>
     </div>
   `;
 
   attachCustomerPortalEvents(container);
-
-  if (!customerDataLoaded) {
-    customerDataLoaded = true;
-    try {
-      const [ordersRes, bookingsRes] = await Promise.all([api.orders.list(), api.bookings.list()]);
-      store.set('orders', ordersRes.orders || []);
-      store.set('bookings', bookingsRes.bookings || []);
-    } catch (err) {
-      customerDataLoaded = false;
-      if (window.showToast) {
-        showToast(t('toast.connectionError'), err.detail || err.message || '', 'error');
-      }
-    }
-    if (container.isConnected) renderCustomerPortal(container);
-  }
 }
 
 function renderOrdersTab(orders) {
