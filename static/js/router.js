@@ -24,7 +24,8 @@ import { store } from './state.js';
 
 const VALID_TABS = {
   vendor: new Set(['catalog', 'bookings', 'orders', 'settings']),
-  admin: new Set(['vendors', 'payments', 'users', 'categories'])
+  admin: new Set(['vendors', 'payments', 'users', 'categories', 'drivers', 'deliveries']),
+  driver: new Set(['available', 'active', 'history', 'settings'])
 };
 
 let syncTimer = null;
@@ -75,6 +76,10 @@ export function parseRoute(path) {
   if (parts[0] === 'admin') {
     const tab = VALID_TABS.admin.has(query.tab) ? query.tab : 'vendors';
     return { name: 'admin', view: 'admin-portal', tab };
+  }
+  if (parts[0] === 'driver') {
+    const tab = VALID_TABS.driver.has(query.tab) ? query.tab : 'available';
+    return { name: 'driver', view: 'delivery-portal', tab };
   }
   if (parts[0] === 'signin') {
     return { name: 'signin', view: 'landing', authModal: 'login' };
@@ -152,6 +157,8 @@ export function applyRoute(route = parseRoute()) {
     if (window.marketplaceSetVendorTab) window.marketplaceSetVendorTab(route.tab);
   } else if (route.name === 'admin') {
     if (window.marketplaceSetAdminTab) window.marketplaceSetAdminTab(route.tab);
+  } else if (route.name === 'driver') {
+    if (window.marketplaceSetDriverTab) window.marketplaceSetDriverTab(route.tab);
   }
 
   if (route.view) {
@@ -159,7 +166,8 @@ export function applyRoute(route = parseRoute()) {
   }
 
   document.dispatchEvent(new CustomEvent('routechange', {
-    detail: { route, viewChanged }
+    detail: { route, viewChanged },
+    bubbles: true
   }));
 }
 

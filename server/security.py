@@ -231,6 +231,18 @@ def require_vendor_or_admin(user: dict = Depends(get_current_user)) -> dict:
     raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Vendor access required")
 
 
+def require_driver(user: dict = Depends(get_current_user)) -> dict:
+    if user["role"] != "DRIVER":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Driver access required")
+    return user
+
+
+def require_approved_driver(user: dict = Depends(get_current_user)) -> dict:
+    if user["role"] != "DRIVER" or user["driver_status"] != "APPROVED":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Approved driver access required")
+    return user
+
+
 def vendor_profile_for(conn: PgConnection, user_id: str) -> dict | None:
     row = conn.execute("SELECT * FROM vendor_profiles WHERE user_id = ?", (user_id,)).fetchone()
     if row is None:
@@ -238,6 +250,20 @@ def vendor_profile_for(conn: PgConnection, user_id: str) -> dict | None:
     p = dict(row)
     p["business_categories"] = vendor_category_names(conn, p["id"])
     p["business_category_ids"] = vendor_category_ids(conn, p["id"])
+    p["bank_details"] = {
+        "bank": p.get("bank_name"),
+        "routing": p.get("bank_routing"),
+        "account": p.get("bank_account"),
+    }
+    p["is_approved"] = p.get("approval_status") == "approved"
+    return p
+
+
+def driver_profile_for(conn: PgConnection, user_id: str) -> dict | None:
+    row = conn.execute("SELECT * FROM driver_profiles WHERE user_id = ?", (user_id,)).fetchone()
+    if row is None:
+        return None
+    p = dict(row)
     p["bank_details"] = {
         "bank": p.get("bank_name"),
         "routing": p.get("bank_routing"),
@@ -264,6 +290,7 @@ def public_user_payload(user: dict, conn: PgConnection | None = None) -> dict:
         "profile_image": user["profile_image"],
         "current_mode": user["current_mode"],
         "vendor_status": user["vendor_status"],
+        "driver_status": user["driver_status"],
         "is_verified": bool(user["is_verified"]),
         "created_at": user["created_at"],
     }
@@ -271,6 +298,9 @@ def public_user_payload(user: dict, conn: PgConnection | None = None) -> dict:
         profile = vendor_profile_for(conn, user["id"])
         if profile is not None:
             payload["vendor_profile"] = profile
+        driver_profile = driver_profile_for(conn, user["id"])
+        if driver_profile is not None:
+            payload["driver_profile"] = driver_profile
     return payload
 
 

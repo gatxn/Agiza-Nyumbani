@@ -13,6 +13,7 @@ import { t } from '../i18n.js';
 import { formatMoney } from '../currency.js';
 import { api } from '../api.js';
 import { CATEGORY_FEATHER_ICONS, CATEGORY_FALLBACK_ICON } from './category-carousel.js';
+import { getCurrentPosition } from '../geolocation.js';
 
 let activeVendorTab = 'catalog'; // 'catalog' | 'bookings' | 'orders' | 'settings'
 let editingProduct = null;
@@ -492,6 +493,23 @@ function renderVendorSettingsTab(user) {
           </div>
         </div>
 
+        <div class="card" style="background: var(--bg-subtle); padding: var(--space-4); margin-bottom: var(--space-4);">
+          <div class="flex justify-between items-center" style="font-size: var(--text-xs);">
+            <div>
+              <strong>${t('vendor.pickupPoint')}:</strong>
+              <div style="color: var(--text-muted); max-width: 340px;">${t('vendor.pickupPointDesc')}</div>
+              <div id="vset-pickup-text" style="color: var(--text-main); font-weight: bold; margin-top: 4px;">
+                ${profile.pickup_lat != null && profile.pickup_lng != null
+                  ? `${Number(profile.pickup_lat).toFixed(4)}, ${Number(profile.pickup_lng).toFixed(4)}`
+                  : t('driver.notSetYet')}
+              </div>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-vendor-use-location">${t('vendor.useMyLocation')}</button>
+          </div>
+          <input type="hidden" id="vset-pickup-lat" value="${profile.pickup_lat ?? ''}">
+          <input type="hidden" id="vset-pickup-lng" value="${profile.pickup_lng ?? ''}">
+        </div>
+
         <div class="flex justify-end gap-3">
           <button type="submit" class="btn btn-primary">${t('vendor.saveBusinessSettings')}</button>
         </div>
@@ -821,6 +839,8 @@ function attachVendorPortalEvents(container) {
       showToast(t('toast.saveFailed'), t('vendor.selectCategoryRequired'), 'error');
       return;
     }
+    const pickupLat = parseFloat(document.getElementById('vset-pickup-lat')?.value);
+    const pickupLng = parseFloat(document.getElementById('vset-pickup-lng')?.value);
     const payload = {
       business_name: document.getElementById('vset-name')?.value.trim() || profile.business_name || '',
       business_description: document.getElementById('vset-desc')?.value.trim() || profile.business_description || '',
@@ -834,6 +854,8 @@ function attachVendorPortalEvents(container) {
       hours_mon_fri: profile.hours_mon_fri || null,
       hours_sat: profile.hours_sat || null,
       hours_sun: profile.hours_sun || null,
+      pickup_lat: Number.isFinite(pickupLat) ? pickupLat : null,
+      pickup_lng: Number.isFinite(pickupLng) ? pickupLng : null,
     };
     try {
       const res = await api.vendor.updateProfile(payload);
@@ -852,6 +874,25 @@ function attachVendorPortalEvents(container) {
       if (err) err.style.display = 'none';
     });
   });
+
+  const btnUseLocation = container.querySelector('#btn-vendor-use-location');
+  if (btnUseLocation) {
+    btnUseLocation.addEventListener('click', async () => {
+      btnUseLocation.disabled = true;
+      try {
+        const coords = await getCurrentPosition();
+        document.getElementById('vset-pickup-lat').value = coords.lat;
+        document.getElementById('vset-pickup-lng').value = coords.lng;
+        const textEl = document.getElementById('vset-pickup-text');
+        if (textEl) textEl.textContent = `${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)}`;
+        showToast(t('toast.locationCaptured'), t('vendor.pickupPointCaptured'), 'success');
+      } catch (err) {
+        showToast(t('toast.locationFailed'), err.message || '', 'error');
+      } finally {
+        btnUseLocation.disabled = false;
+      }
+    });
+  }
 }
 
 // Listing Creation / Edit Modal

@@ -122,26 +122,7 @@ function renderOrdersTab(orders) {
             </div>
 
             <!-- Tracking Timeline -->
-            ${!isCancelled ? `
-              <div class="timeline-track">
-                <div class="timeline-step completed">
-                  <div class="timeline-dot">✓</div>
-                  <div class="timeline-label">${t('customer.orderPlaced')}</div>
-                </div>
-                <div class="timeline-step ${isProcessing || isShipped || isDelivered ? (isProcessing ? 'current' : 'completed') : ''}">
-                  <div class="timeline-dot">${isShipped || isDelivered ? '✓' : '2'}</div>
-                  <div class="timeline-label">${t('common.processing')}</div>
-                </div>
-                <div class="timeline-step ${isShipped || isDelivered ? (isShipped ? 'current' : 'completed') : ''}">
-                  <div class="timeline-dot">${isDelivered ? '✓' : '3'}</div>
-                  <div class="timeline-label">${t('customer.inTransit')}</div>
-                </div>
-                <div class="timeline-step ${isDelivered ? 'completed' : ''}">
-                  <div class="timeline-dot">${isDelivered ? '✓' : '4'}</div>
-                  <div class="timeline-label">${t('common.delivered')}</div>
-                </div>
-              </div>
-            ` : `
+            ${!isCancelled ? renderOrderTimeline(o, isProcessing, isShipped, isDelivered) : `
               <div style="background: var(--danger-subtle); padding: var(--space-3); border-radius: var(--radius-md); font-size: var(--text-xs); color: var(--danger); font-weight: var(--font-semibold); margin-bottom: var(--space-4);">
                 ✕ ${t('customer.orderCancelledRefund')}
               </div>
@@ -184,6 +165,76 @@ function renderOrdersTab(orders) {
         `;
       }).join('')}
     </div>
+  `;
+}
+
+// Plots delivery-driver stages (assigned/picked_up/in_transit/delivered) when
+// a delivery record exists for this order; otherwise falls back to the plain
+// order_status timeline used before the delivery-driver role existed.
+function renderOrderTimeline(o, isProcessing, isShipped, isDelivered) {
+  const delivery = o.delivery;
+  if (!delivery) {
+    return `
+      <div class="timeline-track">
+        <div class="timeline-step completed">
+          <div class="timeline-dot">✓</div>
+          <div class="timeline-label">${t('customer.orderPlaced')}</div>
+        </div>
+        <div class="timeline-step ${isProcessing || isShipped || isDelivered ? (isProcessing ? 'current' : 'completed') : ''}">
+          <div class="timeline-dot">${isShipped || isDelivered ? '✓' : '2'}</div>
+          <div class="timeline-label">${t('common.processing')}</div>
+        </div>
+        <div class="timeline-step ${isShipped || isDelivered ? (isShipped ? 'current' : 'completed') : ''}">
+          <div class="timeline-dot">${isDelivered ? '✓' : '3'}</div>
+          <div class="timeline-label">${t('customer.inTransit')}</div>
+        </div>
+        <div class="timeline-step ${isDelivered ? 'completed' : ''}">
+          <div class="timeline-dot">${isDelivered ? '✓' : '4'}</div>
+          <div class="timeline-label">${t('common.delivered')}</div>
+        </div>
+      </div>
+    `;
+  }
+
+  if (delivery.status === 'failed' || delivery.status === 'cancelled') {
+    return `
+      <div style="background: var(--danger-subtle); padding: var(--space-3); border-radius: var(--radius-md); font-size: var(--text-xs); color: var(--danger); font-weight: var(--font-semibold); margin-bottom: var(--space-4);">
+        ✕ ${t('customer.deliveryFailed')}${delivery.failure_reason ? ': ' + escapeHtml(delivery.failure_reason) : ''}
+      </div>
+    `;
+  }
+
+  const stageIndex = { pending_assignment: 0, assigned: 1, picked_up: 2, in_transit: 3, delivered: 4 }[delivery.status] ?? 0;
+  const driverName = [delivery.driver_first_name, delivery.driver_last_name].filter(Boolean).join(' ');
+
+  return `
+    <div class="timeline-track">
+      <div class="timeline-step completed">
+        <div class="timeline-dot">✓</div>
+        <div class="timeline-label">${t('customer.orderPlaced')}</div>
+      </div>
+      <div class="timeline-step ${stageIndex > 1 ? 'completed' : stageIndex === 1 ? 'current' : ''}">
+        <div class="timeline-dot">${stageIndex > 1 ? '✓' : '2'}</div>
+        <div class="timeline-label">${stageIndex >= 1 ? t('customer.driverAssigned') : t('customer.awaitingDriver')}</div>
+      </div>
+      <div class="timeline-step ${stageIndex > 2 ? 'completed' : stageIndex === 2 ? 'current' : ''}">
+        <div class="timeline-dot">${stageIndex > 2 ? '✓' : '3'}</div>
+        <div class="timeline-label">${t('customer.pickedUp')}</div>
+      </div>
+      <div class="timeline-step ${stageIndex > 3 ? 'completed' : stageIndex === 3 ? 'current' : ''}">
+        <div class="timeline-dot">${stageIndex > 3 ? '✓' : '4'}</div>
+        <div class="timeline-label">${t('customer.outForDelivery')}</div>
+      </div>
+      <div class="timeline-step ${stageIndex >= 4 ? 'completed' : ''}">
+        <div class="timeline-dot">${stageIndex >= 4 ? '✓' : '5'}</div>
+        <div class="timeline-label">${t('common.delivered')}</div>
+      </div>
+    </div>
+    ${driverName ? `
+      <div style="font-size: 11px; color: var(--text-muted); margin-bottom: var(--space-3);">
+        ${t('customer.yourDriver')}: <strong>${escapeHtml(driverName)}</strong>
+      </div>
+    ` : ''}
   `;
 }
 

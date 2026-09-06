@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS users (
   postal_code   TEXT,
   current_mode  TEXT NOT NULL DEFAULT 'CUSTOMER',
   vendor_status TEXT NOT NULL DEFAULT 'NOT_VENDOR',    -- NOT_VENDOR|PENDING|APPROVED|REJECTED|SUSPENDED
+  driver_status TEXT NOT NULL DEFAULT 'NOT_DRIVER',    -- only meaningful for role='DRIVER': PENDING|APPROVED|REJECTED|SUSPENDED
   is_verified   INTEGER NOT NULL DEFAULT 0,
   is_active     INTEGER NOT NULL DEFAULT 1,
   created_at    TEXT,
@@ -73,7 +74,33 @@ CREATE TABLE IF NOT EXISTS vendor_profiles (
   bank_account        TEXT,
   hours_mon_fri       TEXT,
   hours_sat           TEXT,
-  hours_sun           TEXT
+  hours_sun           TEXT,
+  pickup_lat          DOUBLE PRECISION,
+  pickup_lng          DOUBLE PRECISION
+);
+
+-- Drivers are a fully separate account type (role='DRIVER' on users), not a
+-- mode switch on a Customer/Vendor account. Mirrors vendor_profiles' shape.
+CREATE TABLE IF NOT EXISTS driver_profiles (
+  id                  TEXT PRIMARY KEY,
+  user_id             TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+  vehicle_type        TEXT,                                   -- bike|motorcycle|car|van
+  license_plate       TEXT,
+  license_number      TEXT,
+  id_document         TEXT,
+  approval_status     TEXT NOT NULL DEFAULT 'pending',         -- pending|approved|rejected|suspended
+  rejection_feedback  TEXT,
+  approval_date       TEXT,
+  rating              DOUBLE PRECISION NOT NULL DEFAULT 5.0,
+  total_deliveries    INTEGER NOT NULL DEFAULT 0,
+  commission_rate     DOUBLE PRECISION NOT NULL DEFAULT 0.10,
+  bank_name           TEXT,
+  bank_routing        TEXT,
+  bank_account        TEXT,
+  is_online           INTEGER NOT NULL DEFAULT 0,
+  current_lat         DOUBLE PRECISION,
+  current_lng         DOUBLE PRECISION,
+  last_location_update BIGINT
 );
 
 CREATE TABLE IF NOT EXISTS categories (
@@ -155,6 +182,8 @@ CREATE TABLE IF NOT EXISTS orders (
   shipping_state   TEXT,
   shipping_postal  TEXT,
   shipping_phone   TEXT,
+  dropoff_lat      DOUBLE PRECISION,
+  dropoff_lng      DOUBLE PRECISION,
   created_at       TEXT,
   updated_at       TEXT
 );
@@ -172,6 +201,30 @@ CREATE TABLE IF NOT EXISTS order_items (
   quantity   INTEGER NOT NULL DEFAULT 1,
   thumb      TEXT
 );
+
+-- Dispatch: one row per order. driver_id is NULL until matched (auto-assign
+-- at checkout, or self-claimed from the pending pool if no driver was online).
+CREATE TABLE IF NOT EXISTS deliveries (
+  id            TEXT PRIMARY KEY,
+  order_id      TEXT NOT NULL UNIQUE REFERENCES orders(id) ON DELETE CASCADE,
+  driver_id     TEXT REFERENCES users(id) ON DELETE SET NULL,
+  status        TEXT NOT NULL DEFAULT 'pending_assignment'
+                CHECK (status IN ('pending_assignment','assigned','picked_up','in_transit','delivered','failed','cancelled')),
+  pickup_lat    DOUBLE PRECISION,
+  pickup_lng    DOUBLE PRECISION,
+  dropoff_lat   DOUBLE PRECISION,
+  dropoff_lng   DOUBLE PRECISION,
+  delivery_fee  DOUBLE PRECISION NOT NULL DEFAULT 0,
+  assigned_at   TEXT,
+  picked_up_at  TEXT,
+  delivered_at  TEXT,
+  failure_reason TEXT,
+  created_at    TEXT,
+  updated_at    TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_deliveries_driver ON deliveries(driver_id);
+CREATE INDEX IF NOT EXISTS idx_deliveries_status ON deliveries(status);
 
 CREATE TABLE IF NOT EXISTS bookings (
   id                  TEXT PRIMARY KEY,
@@ -238,6 +291,7 @@ CREATE TABLE IF NOT EXISTS payments (
   id                   TEXT PRIMARY KEY,
   order_id             TEXT REFERENCES orders(id) ON DELETE SET NULL,
   booking_id           TEXT REFERENCES bookings(id) ON DELETE SET NULL,
+  delivery_id          TEXT REFERENCES deliveries(id) ON DELETE SET NULL,
   user_id              TEXT NOT NULL REFERENCES users(id),
   amount               DOUBLE PRECISION NOT NULL DEFAULT 0,
   currency             TEXT NOT NULL DEFAULT 'TZS',
@@ -284,6 +338,16 @@ CREATE TABLE IF NOT EXISTS app_settings (
   key   TEXT PRIMARY KEY,
   value TEXT
 );
+
+-- Columns added to tables that already existed before the driver/delivery
+-- feature (CREATE TABLE IF NOT EXISTS above only helps brand-new databases;
+-- these ADD COLUMN IF NOT EXISTS statements bring existing ones up to date).
+ALTER TABLE users ADD COLUMN IF NOT EXISTS driver_status TEXT NOT NULL DEFAULT 'NOT_DRIVER';
+ALTER TABLE vendor_profiles ADD COLUMN IF NOT EXISTS pickup_lat DOUBLE PRECISION;
+ALTER TABLE vendor_profiles ADD COLUMN IF NOT EXISTS pickup_lng DOUBLE PRECISION;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS dropoff_lat DOUBLE PRECISION;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS dropoff_lng DOUBLE PRECISION;
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS delivery_id TEXT REFERENCES deliveries(id) ON DELETE SET NULL;
 """
 
 
@@ -414,6 +478,41 @@ def init_db(conn: PgConnection) -> None:
 
 def row_to_dict(row: dict | None) -> dict | None:
     return dict(row) if row is not None else None
+
+
+def find_nearest_available_driver(conn: PgConnection, pickup_lat: float | None, pickup_lng: float | None) -> str | None:
+    """Nearest online, approved, currently-idle driver to a pickup point, by
+    plain haversine distance (no PostGIS needed at this scale — see the
+    delivery-platform plan). Returns a user id, or None if no pickup
+    coordinates were given or no driver currently qualifies."""
+    if pickup_lat is None or pickup_lng is None:
+        return None
+    row = conn.execute(
+        """SELECT u.id AS driver_id
+           FROM driver_profiles dp
+           JOIN users u ON u.id = dp.user_id
+           WHERE dp.approval_status = 'approved'
+             AND dp.is_online = 1
+             AND u.driver_status = 'APPROVED'
+             AND u.is_active = 1
+             AND dp.current_lat IS NOT NULL AND dp.current_lng IS NOT NULL
+             AND NOT EXISTS (
+               SELECT 1 FROM deliveries d
+               WHERE d.driver_id = u.id AND d.status IN ('assigned','picked_up','in_transit')
+             )
+           ORDER BY (
+             6371 * acos(
+               LEAST(1.0, GREATEST(-1.0,
+                 cos(radians(?)) * cos(radians(dp.current_lat)) *
+                 cos(radians(dp.current_lng) - radians(?)) +
+                 sin(radians(?)) * sin(radians(dp.current_lat))
+               ))
+             )
+           ) ASC
+           LIMIT 1""",
+        (pickup_lat, pickup_lng, pickup_lat),
+    ).fetchone()
+    return row["driver_id"] if row else None
 
 
 def vendor_category_names(conn: PgConnection, vendor_profile_id: str | None) -> list[str]:

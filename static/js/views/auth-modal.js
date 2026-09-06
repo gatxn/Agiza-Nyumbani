@@ -48,6 +48,25 @@ export function openAuthModal(initialTab = 'login') {
   document.body.style.overflow = 'hidden';
 }
 
+// Entry point for other registration flows (e.g. driver signup in
+// delivery-portal.js) that need the same OTP entry step this modal already
+// implements, instead of duplicating it.
+export function openOtpVerificationModal(email) {
+  otpPendingEmail = email;
+
+  let modalBackdrop = document.getElementById('modal-auth');
+  if (!modalBackdrop) {
+    modalBackdrop = document.createElement('div');
+    modalBackdrop.id = 'modal-auth';
+    modalBackdrop.className = 'modal-backdrop';
+    document.body.appendChild(modalBackdrop);
+  }
+
+  renderAuthModal(modalBackdrop);
+  modalBackdrop.classList.add('active');
+  document.body.style.overflow = 'hidden';
+}
+
 export function closeAuthModal() {
   const modalBackdrop = document.getElementById('modal-auth');
   if (modalBackdrop) {
@@ -242,9 +261,24 @@ function renderSignupForm() {
           ${t('common.signIn')}
         </a>
       </p>
+
+      <p style="text-align: center; font-size: 11px; color: var(--text-muted); margin-top: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--border-color);">
+        ${t('driver.applyLink')}
+        <a href="#" onclick="event.preventDefault(); window.marketplaceOpenDriverRegisterFromSignup();" style="font-weight: bold;">
+          ${t('driver.applyLinkAction')}
+        </a>
+      </p>
     </form>
   `;
 }
+
+// Inline onclick attributes run in global scope and cannot see module-private
+// functions, so this must be attached to window (same convention as every
+// other window.marketplaceXxx handler in this file).
+window.marketplaceOpenDriverRegisterFromSignup = () => {
+  closeAuthModal();
+  if (window.marketplaceOpenDriverRegister) window.marketplaceOpenDriverRegister();
+};
 
 function attachAuthEvents(container) {
   const btnClose = container.querySelector('#btn-close-auth-modal');
@@ -305,6 +339,9 @@ function attachAuthEvents(container) {
       if (user.role === 'ADMIN') {
         window.marketplaceNavigate('/admin');
         showToast(t('toast.adminVerified'), t('toast.adminVerifiedMsg'), 'success');
+      } else if (user.role === 'DRIVER') {
+        window.marketplaceNavigate('/driver');
+        showToast(t('toast.signedIn'), t('toast.signedInMsg', { name: user.first_name || user.username }), 'success');
       } else if (consumeVendorIntent()) {
         window.marketplaceNavigate('/account?hub=apply');
         showToast(t('toast.signedIn'), t('toast.signedInMsg', { name: user.first_name || user.username }), 'success');
@@ -400,7 +437,9 @@ function attachAuthEvents(container) {
       const user = await verifyOtp(otpPendingEmail, code);
       otpPendingEmail = null;
       closeAuthModal();
-      if (consumeVendorIntent()) {
+      if (user.role === 'DRIVER') {
+        window.marketplaceNavigate('/driver');
+      } else if (consumeVendorIntent()) {
         window.marketplaceNavigate('/account?hub=apply');
       } else {
         window.marketplaceNavigate('/account');
@@ -557,6 +596,9 @@ function completeGoogleLogin(user) {
   if (user.role === 'ADMIN') {
     window.marketplaceNavigate('/admin');
     showToast(t('toast.adminVerified'), t('toast.adminVerifiedMsg'), 'success');
+  } else if (user.role === 'DRIVER') {
+    window.marketplaceNavigate('/driver');
+    showToast(t('toast.signedIn'), t('toast.signedInMsg', { name: user.first_name || user.username }), 'success');
   } else if (consumeVendorIntent()) {
     window.marketplaceNavigate('/account?hub=apply');
     showToast(t('toast.signedIn'), t('toast.signedInMsg', { name: user.first_name || user.username }), 'success');

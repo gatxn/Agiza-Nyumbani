@@ -11,6 +11,7 @@ import { renderLandingPage } from './views/landing.js';
 import { renderStorefront } from './views/storefront.js';
 import { renderUserHub } from './views/user-hub.js';
 import { renderAdminPortal } from './views/admin-portal.js';
+import { renderDeliveryPortal } from './views/delivery-portal.js';
 import { openCartDrawer, showCartDrawer, hideCartDrawer, showCheckoutModal, hideCheckoutModal } from './views/cart-checkout.js';
 import { openAuthModal } from './views/auth-modal.js';
 import { openProductModal, showProductModal, hideProductModal } from './views/product-modal.js';
@@ -241,6 +242,7 @@ function renderHeader() {
   cartWasVisible = cartVisible;
   const activeView = store.get('activeView');
   const isAdmin = user?.role === 'ADMIN';
+  const isDriver = user?.role === 'DRIVER';
   const isLoggedIn = !!user;
   const lang = store.get('language') || 'en';
 
@@ -313,6 +315,17 @@ function renderHeader() {
               ${(user?.first_name || 'A')[0]}
             </div>
             <span class="user-name-text">${t('common.admin')}</span>
+          </button>
+        ` : isDriver ? `
+          <button class="header-btn" onclick="window.marketplaceNavigate('/driver');" style="background: var(--primary-subtle); color: var(--primary); border-color: var(--primary);">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="1" y="6" width="15" height="12" rx="2"></rect><path d="M16 10h3.5a1 1 0 0 1 .9.55L22 14v4a1 1 0 0 1-1 1h-2"></path><circle cx="6" cy="18.5" r="2.5"></circle><circle cx="17.5" cy="18.5" r="2.5"></circle></svg>
+            ${t('header.driverPortal')}
+          </button>
+          <button class="user-menu-btn" id="btn-auth-trigger" onclick="window.marketplaceNavigate('/driver');">
+            <div class="user-avatar">
+              ${(user?.first_name || 'D')[0]}
+            </div>
+            <span class="user-name-text">${escapeHtml(user?.first_name || t('common.driver'))}</span>
           </button>
         ` : `
           <button class="header-btn" onclick="window.marketplaceNavigate('/account');" style="background: var(--primary-subtle); color: var(--primary); border-color: var(--primary);">
@@ -475,7 +488,7 @@ function renderActiveView() {
   // Every route except landing gets the brand-yellow page backdrop (see
   // views.css `body.view-bg-tinted`) — the landing page is left untouched,
   // it has its own dedicated hero/slideshow background treatment.
-  const NON_LANDING_VIEWS = ['admin-portal', 'user-hub', 'customer-portal', 'vendor-portal', 'storefront'];
+  const NON_LANDING_VIEWS = ['admin-portal', 'user-hub', 'customer-portal', 'vendor-portal', 'storefront', 'delivery-portal'];
   document.body.classList.toggle('view-bg-tinted', NON_LANDING_VIEWS.includes(view));
 
   // Protected route guards (server/state store is the source of truth)
@@ -486,10 +499,27 @@ function renderActiveView() {
       return;
     }
     renderAdminPortal(container);
+  } else if (view === 'delivery-portal') {
+    const user = store.get('currentUser');
+    if (!user) {
+      replace('/');
+      openAuthModal('login');
+      return;
+    }
+    if (user.role !== 'DRIVER') {
+      replace('/');
+      showToast(t('toast.accessDenied'), t('toast.accessDeniedMsg'), 'error');
+      return;
+    }
+    renderDeliveryPortal(container);
   } else if (view === 'user-hub' || view === 'customer-portal' || view === 'vendor-portal') {
     if (!isAuthenticated()) {
       replace('/');
       openAuthModal('login');
+      return;
+    }
+    if (store.get('currentUser')?.role === 'DRIVER') {
+      replace('/driver');
       return;
     }
     renderUserHub(container, store.get('hubMode'));

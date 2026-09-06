@@ -7,7 +7,7 @@ import json
 from fastapi import APIRouter, Depends, HTTPException
 
 from ..db import PgConnection, new_id, row_to_dict, utcnow_iso, vendor_category_names
-from ..schemas import CategoryIn, UserAdminUpdateIn, VendorReviewIn
+from ..schemas import CategoryIn, DriverReviewIn, UserAdminUpdateIn, VendorReviewIn
 from ..security import get_db, require_admin
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -57,6 +57,8 @@ def update_user(user_id: str, body: UserAdminUpdateIn, user: dict = Depends(requ
         updates["role"] = body.role
     if body.vendor_status:
         updates["vendor_status"] = body.vendor_status
+    if body.driver_status:
+        updates["driver_status"] = body.driver_status
     if updates:
         updates["updated_at"] = utcnow_iso()
         sets = ", ".join(f"{k} = ?" for k in updates)
@@ -111,6 +113,86 @@ def review_vendor(user_id: str, body: VendorReviewIn, user: dict = Depends(requi
     )
     conn.commit()
     return {"ok": True, "vendor_status": conn.execute("SELECT vendor_status FROM users WHERE id = ?", (user_id,)).fetchone()["vendor_status"]}
+
+
+@router.get("/drivers")
+def list_drivers(user: dict = Depends(require_admin), conn: PgConnection = Depends(get_db)):
+    rows = conn.execute(
+        """SELECT u.id, u.username, u.email, u.phone, u.created_at, dp.*
+           FROM users u JOIN driver_profiles dp ON dp.user_id = u.id
+           ORDER BY (dp.approval_status = 'pending') DESC, u.created_at DESC""").fetchall()
+    return {"drivers": [dict(r) for r in rows]}
+
+
+@router.post("/drivers/{user_id}/review")
+def review_driver(user_id: str, body: DriverReviewIn, user: dict = Depends(require_admin),
+                  conn: PgConnection = Depends(get_db)):
+    driver = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    if driver is None:
+        raise HTTPException(status_code=404, detail="Driver not found.")
+    now = utcnow_iso()
+    if body.decision == "approve":
+        conn.execute("UPDATE users SET driver_status = 'APPROVED' WHERE id = ?", (user_id,))
+        conn.execute("""UPDATE driver_profiles SET approval_status = 'approved',
+                        approval_date = ?, rejection_feedback = NULL WHERE user_id = ?""", (now, user_id))
+        msg = f"Congratulations! Your delivery driver application for {driver['username']} was approved."
+        title = "Driver Application Approved"
+    elif body.decision == "reject":
+        conn.execute("UPDATE users SET driver_status = 'REJECTED' WHERE id = ?", (user_id,))
+        conn.execute("UPDATE driver_profiles SET approval_status = 'rejected', rejection_feedback = ? WHERE user_id = ?",
+                     (body.feedback or "Application did not meet requirements.", user_id))
+        title, msg = "Driver Application Rejected", body.feedback or "Your application did not meet requirements."
+    elif body.decision == "suspend":
+        conn.execute("UPDATE users SET driver_status = 'SUSPENDED' WHERE id = ?", (user_id,))
+        conn.execute("UPDATE driver_profiles SET approval_status = 'suspended' WHERE user_id = ?", (user_id,))
+        title, msg = "Driver Account Suspended", body.feedback or "Your driver account was suspended."
+    else:
+        raise HTTPException(status_code=422, detail="Invalid decision.")
+    conn.execute(
+        """INSERT INTO notifications (id, user_id, title, message, is_read, created_at)
+           VALUES (?,?,?,?,?,?)""",
+        (new_id("notif"), user_id, title, msg, 0, now),
+    )
+    conn.commit()
+    return {"ok": True, "driver_status": conn.execute("SELECT driver_status FROM users WHERE id = ?", (user_id,)).fetchone()["driver_status"]}
+
+
+@router.get("/deliveries")
+def list_deliveries(user: dict = Depends(require_admin), conn: PgConnection = Depends(get_db)):
+    rows = conn.execute(
+        """SELECT d.*, o.order_number, o.vendor_name, u.username AS driver_username
+           FROM deliveries d JOIN orders o ON o.id = d.order_id
+           LEFT JOIN users u ON u.id = d.driver_id
+           ORDER BY (d.status = 'pending_assignment') DESC, d.created_at DESC LIMIT 500""").fetchall()
+    return {"deliveries": [dict(r) for r in rows]}
+
+
+@router.post("/deliveries/{delivery_id}/reassign")
+def reassign_delivery(delivery_id: str, driver_id: str, user: dict = Depends(require_admin),
+                      conn: PgConnection = Depends(get_db)):
+    delivery = conn.execute("SELECT * FROM deliveries WHERE id = ?", (delivery_id,)).fetchone()
+    if delivery is None:
+        raise HTTPException(status_code=404, detail="Delivery not found.")
+    if delivery["status"] in ("delivered", "cancelled"):
+        raise HTTPException(status_code=409, detail="This delivery is already finished.")
+    driver = conn.execute(
+        "SELECT 1 FROM users WHERE id = ? AND role = 'DRIVER' AND driver_status = 'APPROVED'",
+        (driver_id,)).fetchone()
+    if driver is None:
+        raise HTTPException(status_code=404, detail="Approved driver not found.")
+    now = utcnow_iso()
+    conn.execute(
+        "UPDATE deliveries SET driver_id = ?, status = 'assigned', assigned_at = ?, updated_at = ? WHERE id = ?",
+        (driver_id, now, now, delivery_id),
+    )
+    conn.execute(
+        """INSERT INTO notifications (id, user_id, title, message, is_read, created_at)
+           VALUES (?,?,?,?,?,?)""",
+        (new_id("notif"), driver_id, "New Delivery Assigned",
+         "An admin assigned you to a delivery.", 0, now),
+    )
+    conn.commit()
+    return {"delivery": row_to_dict(conn.execute("SELECT * FROM deliveries WHERE id = ?", (delivery_id,)).fetchone())}
 
 
 @router.get("/payments")

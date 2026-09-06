@@ -150,12 +150,30 @@ export const api = {
     updateUser: (userId, data) => request('PATCH', `${BASE}/admin/users/${userId}`, data),
     vendors: () => request('GET', `${BASE}/admin/vendors`),
     reviewVendor: (userId, data) => request('POST', `${BASE}/admin/vendors/${userId}/review`, data),
+    drivers: () => request('GET', `${BASE}/admin/drivers`),
+    reviewDriver: (userId, data) => request('POST', `${BASE}/admin/drivers/${userId}/review`, data),
+    deliveries: () => request('GET', `${BASE}/admin/deliveries`),
+    reassignDelivery: (deliveryId, driverId) =>
+      request('POST', `${BASE}/admin/deliveries/${deliveryId}/reassign${qs({ driver_id: driverId })}`),
     payments: () => request('GET', `${BASE}/admin/payments`),
     orders: () => request('GET', `${BASE}/admin/orders`),
     revenue: () => request('GET', `${BASE}/admin/revenue`),
     categories: () => request('GET', `${BASE}/admin/categories`),
     createCategory: (data) => request('POST', `${BASE}/admin/categories`, data),
     updateCategory: (categoryId, data) => request('PATCH', `${BASE}/admin/categories/${categoryId}`, data),
+  },
+
+  // Delivery driver hub ------------------------------------------------------
+  delivery: {
+    register: (data) => request('POST', `${BASE}/delivery/register`, data),
+    application: () => request('GET', `${BASE}/delivery/application`),
+    profile: () => request('GET', `${BASE}/delivery/profile`),
+    updateProfile: (data) => request('PATCH', `${BASE}/delivery/profile`, data),
+    available: () => request('GET', `${BASE}/delivery/available`),
+    claim: (deliveryId) => request('POST', `${BASE}/delivery/${deliveryId}/claim`),
+    updateStatus: (deliveryId, data) => request('PATCH', `${BASE}/delivery/${deliveryId}/status`, data),
+    history: () => request('GET', `${BASE}/delivery/history`),
+    stats: () => request('GET', `${BASE}/delivery/stats`),
   },
 
   // Notifications ----------------------------------------------------------

@@ -13,9 +13,9 @@ import { t } from '../i18n.js';
 import { formatMoney } from '../currency.js';
 import { api } from '../api.js';
 
-let activeAdminTab = 'vendors'; // 'vendors' | 'payments' | 'users' | 'categories'
+let activeAdminTab = 'vendors'; // 'vendors' | 'payments' | 'users' | 'categories' | 'drivers' | 'deliveries'
 
-let adminData = { dashboard: null, users: [], vendors: [], payments: [], categories: [] };
+let adminData = { dashboard: null, users: [], vendors: [], payments: [], categories: [], drivers: [], deliveries: [] };
 let adminDataLoaded = false;
 
 // Router hook: apply a tab from the URL (e.g. /admin?tab=users).
@@ -24,18 +24,22 @@ window.marketplaceSetAdminTab = (tab) => {
 };
 
 async function refreshAdminData() {
-  const [dashRes, usersRes, vendorsRes, paymentsRes, catsRes] = await Promise.all([
+  const [dashRes, usersRes, vendorsRes, paymentsRes, catsRes, driversRes, deliveriesRes] = await Promise.all([
     api.admin.dashboard(),
     api.admin.users(),
     api.admin.vendors(),
     api.admin.payments(),
     api.admin.categories(),
+    api.admin.drivers(),
+    api.admin.deliveries(),
   ]);
   adminData.dashboard = dashRes || {};
   adminData.users = usersRes.users || [];
   adminData.vendors = vendorsRes.vendors || [];
   adminData.payments = paymentsRes.payments || [];
   adminData.categories = catsRes.categories || [];
+  adminData.drivers = driversRes.drivers || [];
+  adminData.deliveries = deliveriesRes.deliveries || [];
   return adminData;
 }
 
@@ -172,6 +176,14 @@ export async function renderAdminPortal(container) {
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg>
           ${t('admin.categoryTaxonomy')} (${adminData.categories.length})
         </button>
+        <button class="tab-btn ${activeAdminTab === 'drivers' ? 'active' : ''}" data-atab="drivers">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="1" y="6" width="15" height="12" rx="2"></rect><path d="M16 10h3.5a1 1 0 0 1 .9.55L22 14v4a1 1 0 0 1-1 1h-2"></path><circle cx="6" cy="18.5" r="2.5"></circle><circle cx="17.5" cy="18.5" r="2.5"></circle></svg>
+          ${t('admin.driversTab')} (${adminData.drivers.filter(d => d.approval_status === 'pending').length})
+        </button>
+        <button class="tab-btn ${activeAdminTab === 'deliveries' ? 'active' : ''}" data-atab="deliveries">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
+          ${t('admin.deliveriesTab')} (${adminData.deliveries.length})
+        </button>
       </div>
 
       <!-- Tab Views -->
@@ -180,6 +192,8 @@ export async function renderAdminPortal(container) {
         ${activeAdminTab === 'payments' ? renderAdminPaymentsTab(adminData.payments) : ''}
         ${activeAdminTab === 'users' ? renderAdminUsersTab(adminData.users) : ''}
         ${activeAdminTab === 'categories' ? renderAdminCategoriesTab(adminData.categories) : ''}
+        ${activeAdminTab === 'drivers' ? renderAdminDriversTab(adminData.drivers) : ''}
+        ${activeAdminTab === 'deliveries' ? renderAdminDeliveriesTab(adminData.deliveries) : ''}
       </div>
     </div>
   `;
@@ -258,6 +272,127 @@ function renderAdminVendorsTab(vendors) {
                 </tr>
               `;
             }).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+}
+
+function renderAdminDriversTab(drivers) {
+  return `
+    <div class="card">
+      <div class="card-header">
+        <h3 class="card-title" style="font-size: var(--text-base);">${t('admin.driverQueue')}</h3>
+        <span style="font-size: var(--text-xs); color: var(--text-muted);">${t('admin.totalDrivers', { count: drivers.length })}</span>
+      </div>
+
+      <div class="table-responsive">
+        <table class="table">
+          <thead>
+            <tr>
+              <th>${t('admin.driverContact')}</th>
+              <th>${t('admin.vehicleLicense')}</th>
+              <th>${t('common.status')}</th>
+              <th style="text-align: right;">${t('admin.reviewAction')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${drivers.length === 0 ? `
+              <tr>
+                <td colspan="4" style="text-align: center; font-size: var(--text-xs); color: var(--text-muted); padding: var(--space-6);">
+                  ${t('admin.noDrivers')}
+                </td>
+              </tr>
+            ` : drivers.map(d => {
+              const isApproved = d.approval_status === 'approved';
+              const isPending = d.approval_status === 'pending';
+              const isSuspended = d.approval_status === 'suspended';
+              return `
+                <tr>
+                  <td>
+                    <strong style="font-size: var(--text-xs); color: var(--text-main);">${escapeHtml(d.username)}</strong>
+                    <div style="font-size: 11px; color: var(--text-muted);">${escapeHtml(d.email)}</div>
+                    <div style="font-size: 10px; color: var(--text-subtle);">${escapeHtml(d.phone || '')}</div>
+                  </td>
+                  <td style="font-size: var(--text-xs); color: var(--text-muted);">
+                    ${escapeHtml(d.vehicle_type || '')} ${d.license_plate ? '• ' + escapeHtml(d.license_plate) : ''}<br>
+                    <span style="font-size: 11px;">${escapeHtml(d.license_number || '')}</span>
+                  </td>
+                  <td>
+                    <span class="badge ${isApproved ? 'badge-success' : isPending ? 'badge-warning' : isSuspended ? 'badge-danger' : 'badge-neutral'}">
+                      ${(d.approval_status || 'PENDING').toUpperCase()}
+                    </span>
+                  </td>
+                  <td style="text-align: right;">
+                    <div class="flex justify-end gap-1">
+                      ${isPending ? `
+                        <button class="btn btn-success btn-sm" onclick="window.marketplaceAdminApproveDriver('${d.user_id}')">${t('admin.approve')}</button>
+                        <button class="btn btn-danger btn-sm" onclick="window.marketplaceAdminRejectDriver('${d.user_id}')">${t('admin.reject')}</button>
+                      ` : `
+                        <button class="btn btn-outline btn-sm" style="color: var(--danger); border-color: var(--danger);" onclick="window.marketplaceAdminSuspendDriver('${d.user_id}')">
+                          ${isSuspended ? t('admin.reactivate') : t('admin.suspend')}
+                        </button>
+                      `}
+                    </div>
+                  </td>
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+}
+
+function renderAdminDeliveriesTab(deliveries) {
+  return `
+    <div class="card">
+      <div class="card-header">
+        <h3 class="card-title" style="font-size: var(--text-base);">${t('admin.deliveryOversight')}</h3>
+        <span style="font-size: var(--text-xs); color: var(--text-muted);">${t('admin.totalDeliveries', { count: deliveries.length })}</span>
+      </div>
+
+      <div class="table-responsive">
+        <table class="table">
+          <thead>
+            <tr>
+              <th>${t('admin.deliveryRef')}</th>
+              <th>${t('common.vendor')}</th>
+              <th>${t('admin.assignedDriver')}</th>
+              <th style="text-align: right;">${t('driver.deliveryFee')}</th>
+              <th>${t('common.status')}</th>
+              <th style="text-align: right;">${t('common.actions')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${deliveries.length === 0 ? `
+              <tr>
+                <td colspan="6" style="text-align: center; font-size: var(--text-xs); color: var(--text-muted); padding: var(--space-6);">
+                  ${t('admin.noDeliveries')}
+                </td>
+              </tr>
+            ` : deliveries.map(d => `
+              <tr>
+                <td style="font-weight: bold; font-size: var(--text-xs);">${escapeHtml(d.order_number || '')}</td>
+                <td style="font-size: var(--text-xs); color: var(--text-muted);">${escapeHtml(d.vendor_name || '')}</td>
+                <td style="font-size: var(--text-xs);">${d.driver_username ? escapeHtml(d.driver_username) : t('admin.unassigned')}</td>
+                <td style="text-align: right; font-weight: bold;">${formatMoney(d.delivery_fee || 0)}</td>
+                <td>
+                  <span class="badge ${d.status === 'delivered' ? 'badge-success' : d.status === 'failed' || d.status === 'cancelled' ? 'badge-danger' : d.status === 'pending_assignment' ? 'badge-warning' : 'badge-primary'}">
+                    ${(d.status || '').toUpperCase().replace('_', ' ')}
+                  </span>
+                </td>
+                <td style="text-align: right;">
+                  ${['delivered', 'cancelled'].includes(d.status) ? `
+                    <span style="font-size: 11px; color: var(--text-muted);">${t('vendor.closed')}</span>
+                  ` : `
+                    <button class="btn btn-secondary btn-sm" onclick="window.marketplaceAdminReassignDelivery('${d.id}')">${t('admin.reassign')}</button>
+                  `}
+                </td>
+              </tr>
+            `).join('')}
           </tbody>
         </table>
       </div>
@@ -413,10 +548,12 @@ function renderAdminUsersTab(users) {
               </tr>
             ` : users.map(u => {
               const roleLabel = u.role === 'ADMIN' ? 'ADMIN'
+                : u.role === 'DRIVER' ? 'DRIVER'
                 : u.vendor_status === 'APPROVED' ? 'VENDOR'
                 : u.vendor_status === 'PENDING' ? 'PENDING VENDOR'
                 : 'USER';
               const roleClass = u.role === 'ADMIN' ? 'badge-danger'
+                : u.role === 'DRIVER' ? 'badge-success'
                 : u.vendor_status === 'APPROVED' ? 'badge-primary'
                 : u.vendor_status === 'PENDING' ? 'badge-warning'
                 : 'badge-info';
@@ -545,6 +682,56 @@ function attachAdminPortalEvents(container) {
     try {
       await api.admin.reviewVendor(vendorId, { decision });
       showToast(t('toast.vendorStatusUpdated'), t('toast.vendorStatusUpdatedMsg'), 'info');
+      await refreshAdminData();
+      renderAdminPortal(container);
+    } catch (err) {
+      showToast(t('toast.cancelFailed'), err.detail || err.message || '', 'error');
+    }
+  };
+
+  window.marketplaceAdminApproveDriver = async (userId) => {
+    try {
+      await api.admin.reviewDriver(userId, { decision: 'approve' });
+      showToast(t('toast.driverApproved'), t('toast.driverApprovedMsg'), 'success');
+      await refreshAdminData();
+      renderAdminPortal(container);
+    } catch (err) {
+      showToast(t('toast.cancelFailed'), err.detail || err.message || '', 'error');
+    }
+  };
+
+  window.marketplaceAdminRejectDriver = async (userId) => {
+    const feedback = prompt(t('admin.rejectPrompt'), t('admin.rejectDefault'));
+    if (!feedback) return;
+    try {
+      await api.admin.reviewDriver(userId, { decision: 'reject', feedback });
+      showToast(t('toast.driverRejected'), t('toast.driverRejectedMsg'), 'info');
+      await refreshAdminData();
+      renderAdminPortal(container);
+    } catch (err) {
+      showToast(t('toast.cancelFailed'), err.detail || err.message || '', 'error');
+    }
+  };
+
+  window.marketplaceAdminSuspendDriver = async (userId) => {
+    const driver = adminData.drivers.find(d => d.user_id === userId);
+    const decision = driver && driver.approval_status === 'suspended' ? 'approve' : 'suspend';
+    try {
+      await api.admin.reviewDriver(userId, { decision });
+      showToast(t('toast.driverStatusUpdated'), t('toast.driverStatusUpdatedMsg'), 'info');
+      await refreshAdminData();
+      renderAdminPortal(container);
+    } catch (err) {
+      showToast(t('toast.cancelFailed'), err.detail || err.message || '', 'error');
+    }
+  };
+
+  window.marketplaceAdminReassignDelivery = async (deliveryId) => {
+    const driverId = prompt(t('admin.reassignPrompt'), '');
+    if (!driverId) return;
+    try {
+      await api.admin.reassignDelivery(deliveryId, driverId.trim());
+      showToast(t('toast.deliveryStatusUpdated'), t('toast.deliveryStatusUpdatedMsg'), 'success');
       await refreshAdminData();
       renderAdminPortal(container);
     } catch (err) {

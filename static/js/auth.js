@@ -130,6 +130,72 @@ export async function registerUser({ fullName, email, phone, username, password,
   }
 }
 
+/** Same shape/validation as registerUser, plus vehicle/license fields, but
+ * creates a role='DRIVER' account via the dedicated delivery-hub endpoint. */
+export async function registerDriver({ fullName, email, phone, username, password, confirmPassword, vehicleType, licensePlate, licenseNumber, idDocument }) {
+  const fullNameTrim = (fullName || '').trim();
+  const emailTrim = (email || '').trim();
+  const phoneTrim = (phone || '').trim();
+  const usernameTrim = (username || '').trim();
+  const licenseNumberTrim = (licenseNumber || '').trim();
+  const idDocumentTrim = (idDocument || '').trim();
+
+  if (!fullNameTrim) throw new Error('ERR_FULLNAME_REQUIRED');
+  if (!emailTrim) throw new Error('ERR_EMAIL_REQUIRED');
+  if (!phoneTrim) throw new Error('ERR_PHONE_REQUIRED');
+  if (!usernameTrim) throw new Error('ERR_USERNAME_REQUIRED');
+  if (!password) throw new Error('ERR_PASSWORD_REQUIRED');
+  if (!licenseNumberTrim) throw new Error('ERR_DRIVER_LICENSE_REQUIRED');
+  if (!idDocumentTrim) throw new Error('ERR_DRIVER_ID_REQUIRED');
+
+  if (!/^\S+@\S+\.\S+$/.test(emailTrim)) throw new Error('ERR_INVALID_EMAIL');
+  if (!PHONE_RE.test(phoneTrim)) throw new Error('ERR_INVALID_PHONE');
+  if (usernameTrim.length < 3) throw new Error('ERR_USERNAME_TOO_SHORT');
+  if (INVALID_USERNAME_CHARS.test(usernameTrim)) throw new Error('ERR_USERNAME_INVALID');
+  if (RESERVED_PREFIX.test(usernameTrim)) throw new Error('ERR_RESERVED_USERNAME');
+  if (password.length < 8) throw new Error('ERR_WEAK_PASSWORD');
+  if (confirmPassword !== undefined && password !== confirmPassword) {
+    throw new Error('ERR_PASSWORD_MISMATCH');
+  }
+
+  const nameParts = fullNameTrim.split(/\s+/);
+  if (nameParts.length < 2) throw new Error('ERR_FULLNAME_TWO_PARTS');
+
+  try {
+    const res = await api.delivery.register({
+      first_name: nameParts[0],
+      last_name: nameParts.slice(1).join(' '),
+      username: usernameTrim,
+      email: emailTrim.toLowerCase(),
+      password,
+      phone: phoneTrim,
+      vehicle_type: vehicleType,
+      license_plate: (licensePlate || '').trim(),
+      license_number: licenseNumberTrim,
+      id_document: idDocumentTrim,
+    });
+    return { pendingVerification: true, email: res.email };
+  } catch (e) {
+    if (e instanceof ApiError) {
+      if (e.status === 409) {
+        const detail = String(e.detail || '').toLowerCase();
+        if (detail.includes('email')) throw new Error('ERR_EMAIL_TAKEN');
+        if (detail.includes('username')) throw new Error('ERR_USERNAME_TAKEN');
+      }
+      if (e.status === 422) {
+        const field = registration422Field(e.detail);
+        if (field === 'email') throw new Error('ERR_INVALID_EMAIL');
+        if (field === 'phone') throw new Error('ERR_INVALID_PHONE');
+        if (field === 'username') throw new Error('ERR_USERNAME_INVALID');
+        if (field === 'password') throw new Error('ERR_WEAK_PASSWORD');
+        if (field === 'first_name' || field === 'last_name') throw new Error('ERR_FULLNAME_TWO_PARTS');
+      }
+      throw new Error('ERR_REGISTRATION_FAILED');
+    }
+    throw new Error('ERR_REGISTRATION_FAILED');
+  }
+}
+
 // ---- Email OTP verification --------------------------------------------------
 
 export async function verifyOtp(email, code) {

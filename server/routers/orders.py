@@ -20,6 +20,12 @@ def _order_detail(conn: PgConnection, order_id: str, viewer: dict,
         "SELECT * FROM order_items WHERE order_id = ?", (order_id,)).fetchall()]
     pay = conn.execute("SELECT * FROM payments WHERE order_id = ?", (order_id,)).fetchone()
     order["payment"] = dict(pay) if pay else None
+    delivery = conn.execute(
+        """SELECT d.*, u.first_name AS driver_first_name, u.last_name AS driver_last_name,
+                  u.phone AS driver_phone
+           FROM deliveries d LEFT JOIN users u ON u.id = d.driver_id
+           WHERE d.order_id = ?""", (order_id,)).fetchone()
+    order["delivery"] = dict(delivery) if delivery else None
     return order
 
 
@@ -33,6 +39,11 @@ def my_orders(user: dict = Depends(get_current_user), conn: PgConnection = Depen
         o = dict(r)
         o["items"] = [dict(x) for x in conn.execute(
             "SELECT * FROM order_items WHERE order_id = ?", (o["id"],)).fetchall()]
+        delivery = conn.execute(
+            """SELECT d.*, u.first_name AS driver_first_name, u.last_name AS driver_last_name
+               FROM deliveries d LEFT JOIN users u ON u.id = d.driver_id
+               WHERE d.order_id = ?""", (o["id"],)).fetchone()
+        o["delivery"] = dict(delivery) if delivery else None
         orders.append(o)
     return {"orders": orders}
 

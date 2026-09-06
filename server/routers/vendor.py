@@ -179,14 +179,17 @@ def update_vendor_profile(body: VendorApplicationIn, user: dict = Depends(requir
         vp = conn.execute("SELECT id FROM vendor_profiles WHERE user_id = ?", (user["id"],)).fetchone()
         if vp is not None:
             _replace_vendor_categories(conn, vp["id"], categories)
-    conn.execute(
-        """UPDATE vendor_profiles SET business_name = ?, business_description = ?,
-           business_address = ?, business_category = ?, bank_name = ?, bank_routing = ?,
-           bank_account = ?, hours_mon_fri = ?, hours_sat = ?, hours_sun = ? WHERE user_id = ?""",
-        (body.business_name, body.business_description, body.business_address,
-         primary, body.bank_name, body.bank_routing, body.bank_account,
-         body.hours_mon_fri, body.hours_sat, body.hours_sun, user["id"]),
-    )
+    updates = {
+        "business_name": body.business_name, "business_description": body.business_description,
+        "business_address": body.business_address, "business_category": primary,
+        "bank_name": body.bank_name, "bank_routing": body.bank_routing, "bank_account": body.bank_account,
+        "hours_mon_fri": body.hours_mon_fri, "hours_sat": body.hours_sat, "hours_sun": body.hours_sun,
+    }
+    if body.pickup_lat is not None and body.pickup_lng is not None:
+        updates["pickup_lat"] = body.pickup_lat
+        updates["pickup_lng"] = body.pickup_lng
+    sets = ", ".join(f"{k} = ?" for k in updates)
+    conn.execute(f"UPDATE vendor_profiles SET {sets} WHERE user_id = ?", (*updates.values(), user["id"]))
     conn.commit()
     return {"profile": _profile_for_user(conn, user["id"])}
 

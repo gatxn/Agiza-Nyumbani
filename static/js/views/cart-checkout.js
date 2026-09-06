@@ -13,11 +13,13 @@ import { showToast } from '../app.js';
 import { formatMoney } from '../currency.js';
 import { navigate } from '../router.js';
 import { api, ApiError } from '../api.js';
+import { getCurrentPosition } from '../geolocation.js';
 
 let checkoutStep = 1; // 1: Address, 2: Payment, 3: Review, 4: Receipt
 let lastSummary = null; // server-validated totals
 let appliedPromoCode = '';
 let checkoutAddress = {};
+let checkoutDropoff = null; // { lat, lng } | null — optional precise delivery pin
 let checkoutPayment = 'card';
 let lastReceipt = null;
 let pushedCartRoute = false;
@@ -374,6 +376,17 @@ function renderCheckoutModal(container) {
               <input type="checkbox" id="chk-save-address" checked>
               ${t('cart.saveAddress')}
             </label>
+
+            <div class="card" style="background: var(--bg-subtle); padding: var(--space-3); display: flex; align-items: center; justify-content: space-between; gap: var(--space-3);">
+              <div>
+                <div style="font-size: var(--text-xs); font-weight: bold; color: var(--text-main);">${t('cart.dropoffLocation')}</div>
+                <div style="font-size: 11px; color: var(--text-muted); max-width: 320px;">${t('cart.dropoffLocationDesc')}</div>
+                <div id="chk-dropoff-text" style="font-size: 11px; color: var(--text-main); font-weight: bold; margin-top: 4px;">
+                  ${checkoutDropoff ? `${checkoutDropoff.lat.toFixed(4)}, ${checkoutDropoff.lng.toFixed(4)}` : ''}
+                </div>
+              </div>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-chk-use-location">${t('vendor.useMyLocation')}</button>
+            </div>
           </div>
         ` : checkoutStep === 2 ? `
           <!-- Step 2: Payment Method -->
@@ -501,6 +514,23 @@ function attachCheckoutEvents(container) {
   const btnCancel = container.querySelector('#btn-chk-cancel');
   if (btnCancel) btnCancel.addEventListener('click', closeCheckoutModal);
 
+  const btnUseLocation = container.querySelector('#btn-chk-use-location');
+  if (btnUseLocation) {
+    btnUseLocation.addEventListener('click', async () => {
+      btnUseLocation.disabled = true;
+      try {
+        checkoutDropoff = await getCurrentPosition();
+        const textEl = document.getElementById('chk-dropoff-text');
+        if (textEl) textEl.textContent = `${checkoutDropoff.lat.toFixed(4)}, ${checkoutDropoff.lng.toFixed(4)}`;
+        showToast(t('toast.locationCaptured'), t('cart.dropoffCaptured'), 'success');
+      } catch (err) {
+        showToast(t('toast.locationFailed'), err.message || '', 'error');
+      } finally {
+        btnUseLocation.disabled = false;
+      }
+    });
+  }
+
   const btnStep1Next = container.querySelector('#btn-chk-step1-next');
   if (btnStep1Next) {
     btnStep1Next.addEventListener('click', () => {
@@ -565,10 +595,13 @@ function attachCheckoutEvents(container) {
           ...checkoutAddress,
           payment_method: checkoutPayment,
           promo_code: appliedPromoCode || null,
+          dropoff_lat: checkoutDropoff?.lat ?? null,
+          dropoff_lng: checkoutDropoff?.lng ?? null,
         });
         lastReceipt = res;
         lastSummary = null;
         appliedPromoCode = '';
+        checkoutDropoff = null;
         store.setCartFromServer({ items: [], count: 0, subtotal: 0 });
         closeCheckoutModal();
         openReceiptModal(res);

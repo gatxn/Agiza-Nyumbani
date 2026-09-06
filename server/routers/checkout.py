@@ -11,7 +11,7 @@ import json
 from fastapi import APIRouter, Depends, HTTPException
 
 from ..config import settings
-from ..db import PgConnection, new_id, row_to_dict, utcnow_iso
+from ..db import PgConnection, find_nearest_available_driver, new_id, row_to_dict, utcnow_iso
 from ..payments import PaymentNotConfiguredError, get_gateway, serialize_payment
 from ..schemas import CheckoutIn
 from ..security import get_current_user, get_db
@@ -125,15 +125,15 @@ def place_order(body: CheckoutIn, user: dict = Depends(get_current_user),
                    vendor_name, order_status, payment_status, payment_method, subtotal,
                    tax_amount, shipping_fee, discount_amount, promo_code, total_amount,
                    shipping_recipient, shipping_street, shipping_city, shipping_state,
-                   shipping_postal, shipping_phone, created_at, updated_at)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   shipping_postal, shipping_phone, dropoff_lat, dropoff_lng, created_at, updated_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (order_id, order_number, user["id"], customer_name.strip(), vendor_id,
                  vendor_name, "processing", "pending", body.payment_method,
                  totals["subtotal"], totals["tax_amount"], totals["shipping_fee"],
                  totals["discount_amount"], (body.promo_code or "").upper() if body.promo_code else None,
                  totals["total_amount"], body.shipping_recipient.strip(), body.shipping_street.strip(),
                  body.shipping_city.strip(), body.shipping_state.strip(), body.shipping_postal.strip(),
-                 body.shipping_phone.strip(), now, now),
+                 body.shipping_phone.strip(), body.dropoff_lat, body.dropoff_lng, now, now),
             )
             for it in vitems:
                 conn.execute(
@@ -172,6 +172,34 @@ def place_order(body: CheckoutIn, user: dict = Depends(get_current_user),
                 (new_id("notif"), vendor_id, "New Order Received",
                  f"{customer_name.strip()} placed order {order_number} for TZS {totals['total_amount']:,.0f}.", 0, now),
             )
+
+            # Create the delivery record and try to auto-assign the nearest
+            # online driver immediately. If none is available right now, it
+            # is left 'pending_assignment' for the driver self-claim pool.
+            vendor_loc = conn.execute(
+                "SELECT pickup_lat, pickup_lng FROM vendor_profiles WHERE user_id = ?",
+                (vendor_id,)).fetchone()
+            pickup_lat = vendor_loc["pickup_lat"] if vendor_loc else None
+            pickup_lng = vendor_loc["pickup_lng"] if vendor_loc else None
+            delivery_id = new_id("dlv")
+            driver_id = find_nearest_available_driver(conn, pickup_lat, pickup_lng)
+            delivery_status = "assigned" if driver_id else "pending_assignment"
+            conn.execute(
+                """INSERT INTO deliveries (id, order_id, driver_id, status, pickup_lat, pickup_lng,
+                   dropoff_lat, dropoff_lng, delivery_fee, assigned_at, created_at, updated_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (delivery_id, order_id, driver_id, delivery_status, pickup_lat, pickup_lng,
+                 body.dropoff_lat, body.dropoff_lng, totals["shipping_fee"],
+                 now if driver_id else None, now, now),
+            )
+            if driver_id:
+                conn.execute(
+                    """INSERT INTO notifications (id, user_id, title, message, is_read, created_at)
+                       VALUES (?,?,?,?,?,?)""",
+                    (new_id("notif"), driver_id, "New Delivery Assigned",
+                     f"You've been assigned to deliver order {order_number}.", 0, now),
+                )
+
             created_order_ids.append(order_id)
 
         # Remove purchased items from the cart.
@@ -202,6 +230,8 @@ def place_order(body: CheckoutIn, user: dict = Depends(get_current_user),
             "SELECT * FROM order_items WHERE order_id = ?", (oid,)).fetchall()]
         order["payment"] = serialize_payment(dict(conn.execute(
             "SELECT * FROM payments WHERE order_id = ?", (oid,)).fetchone()))
+        delivery = conn.execute("SELECT * FROM deliveries WHERE order_id = ?", (oid,)).fetchone()
+        order["delivery"] = dict(delivery) if delivery else None
         final_orders.append(order)
 
     return {"orders": final_orders, "sandboxMode": gateway.name == "sandbox",

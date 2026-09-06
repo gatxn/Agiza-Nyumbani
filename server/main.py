@@ -4,6 +4,7 @@ Serves the existing static SPA (with SPA fallback + dotfile protection) and the
 JSON API under /api/*. Replaces run.py's ad-hoc http.server in production.
 """
 
+import logging
 from pathlib import Path
 from typing import Callable
 
@@ -25,10 +26,13 @@ from .routers import (
     catalog,
     checkout,
     config_router,
+    delivery,
     notifications,
     orders,
     vendor,
 )
+
+logger = logging.getLogger("agiza_nyumbani")
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 INDEX_FILE = PROJECT_DIR / "index.html"
@@ -50,7 +54,7 @@ def create_app() -> FastAPI:
     # ------------------------------------------------------------------ routers
     for module in (
         config_router, auth, bootstrap, catalog, cart, checkout, orders,
-        bookings, vendor, admin, notifications,
+        bookings, vendor, admin, notifications, delivery,
     ):
         app.include_router(module.router)
 
@@ -102,6 +106,7 @@ def create_app() -> FastAPI:
     @app.exception_handler(Exception)
     async def generic_exc_handler(request: Request, exc: Exception) -> JSONResponse:
         if request.url.path.startswith("/api/"):
+            logger.exception("Unhandled error on %s %s", request.method, request.url.path)
             return JSONResponse(status_code=500, content={"detail": "Internal server error."})
         raise exc
 

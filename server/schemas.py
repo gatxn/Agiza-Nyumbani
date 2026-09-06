@@ -84,6 +84,8 @@ class CheckoutIn(BaseModel):
     payment_method: str = Field(default="card")
     promo_code: Optional[str] = Field(default=None, max_length=20)
     save_address: bool = False
+    dropoff_lat: Optional[float] = Field(default=None, ge=-90, le=90)
+    dropoff_lng: Optional[float] = Field(default=None, ge=-180, le=180)
 
     @field_validator("shipping_phone")
     @classmethod
@@ -149,6 +151,8 @@ class VendorApplicationIn(BaseModel):
     hours_mon_fri: Optional[str] = Field(default=None, max_length=40)
     hours_sat: Optional[str] = Field(default=None, max_length=40)
     hours_sun: Optional[str] = Field(default=None, max_length=40)
+    pickup_lat: Optional[float] = Field(default=None, ge=-90, le=90)
+    pickup_lng: Optional[float] = Field(default=None, ge=-180, le=180)
 
 
 class VendorReviewIn(BaseModel):
@@ -164,5 +168,55 @@ class CategoryIn(BaseModel):
 
 class UserAdminUpdateIn(BaseModel):
     is_active: Optional[bool] = None
-    role: Optional[str] = Field(default=None, pattern="^(USER|ADMIN)$")
+    role: Optional[str] = Field(default=None, pattern="^(USER|ADMIN|DRIVER)$")
     vendor_status: Optional[str] = Field(default=None, pattern="^(NOT_VENDOR|PENDING|APPROVED|REJECTED|SUSPENDED)$")
+    driver_status: Optional[str] = Field(default=None, pattern="^(NOT_DRIVER|PENDING|APPROVED|REJECTED|SUSPENDED)$")
+
+
+class DriverRegisterIn(BaseModel):
+    first_name: str = Field(min_length=1, max_length=60)
+    last_name: str = Field(min_length=1, max_length=60)
+    username: str = Field(min_length=3, max_length=40)
+    email: str = Field(min_length=3, max_length=120)
+    password: str = Field(min_length=8, max_length=128)
+    phone: str = Field(default="", max_length=30)
+    vehicle_type: str = Field(pattern="^(bike|motorcycle|car|van)$")
+    license_plate: str = Field(default="", max_length=20)
+    license_number: str = Field(min_length=1, max_length=60)
+    id_document: str = Field(min_length=1, max_length=200)
+
+    @field_validator("username")
+    @classmethod
+    def _valid_username(cls, v: str) -> str:
+        if any(ch in v for ch in " <>:\"'/\\|?*"):
+            raise ValueError("username contains invalid characters")
+        return v.strip()
+
+    @field_validator("email")
+    @classmethod
+    def _valid_email(cls, v: str) -> str:
+        if not EMAIL_RE.match(v):
+            raise ValueError("invalid email address")
+        return v.lower().strip()
+
+
+class DriverProfileIn(BaseModel):
+    vehicle_type: Optional[str] = Field(default=None, pattern="^(bike|motorcycle|car|van)$")
+    license_plate: Optional[str] = Field(default=None, max_length=20)
+    license_number: Optional[str] = Field(default=None, max_length=60)
+    bank_name: Optional[str] = Field(default=None, max_length=80)
+    bank_routing: Optional[str] = Field(default=None, max_length=60)
+    bank_account: Optional[str] = Field(default=None, max_length=60)
+    is_online: Optional[bool] = None
+    current_lat: Optional[float] = Field(default=None, ge=-90, le=90)
+    current_lng: Optional[float] = Field(default=None, ge=-180, le=180)
+
+
+class DeliveryStatusIn(BaseModel):
+    status: str = Field(pattern="^(picked_up|in_transit|delivered|failed)$")
+    failure_reason: Optional[str] = Field(default=None, max_length=500)
+
+
+class DriverReviewIn(BaseModel):
+    decision: str = Field(pattern="^(approve|reject|suspend)$")
+    feedback: Optional[str] = Field(default=None, max_length=1000)
