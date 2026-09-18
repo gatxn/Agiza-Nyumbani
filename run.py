@@ -14,7 +14,8 @@ import sys
 import json
 import webbrowser
 
-PORT = 5500
+HOST = os.getenv('HOST', '0.0.0.0')
+PORT = int(os.getenv('PORT', '5500'))
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 ENV_PATH = os.path.join(DIRECTORY, '.env')
 
@@ -93,11 +94,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
 def run():
     socketserver.TCPServer.allow_reuse_address = True
-    with socketserver.TCPServer(('127.0.0.1', PORT), Handler) as httpd:
+    with socketserver.TCPServer((HOST, PORT), Handler) as httpd:
         url = f"http://127.0.0.1:{PORT}/index.html"
+        public_url = f"http://{HOST}:{PORT}/index.html" if HOST not in ('127.0.0.1', 'localhost') else url
         print("=" * 65)
         print(f" Agiza Nyumbani Multi-Vendor Marketplace Frontend")
-        print(f" Server running at: {url}")
+        print(f" Listening on: {HOST}:{PORT}")
+        print(f" Local URL: {url}")
+        print(f" Public URL: {public_url}")
         if PUBLIC_CONFIG.get('googleClientId'):
             print(f" Google Sign-In: configured (client id present)")
         else:

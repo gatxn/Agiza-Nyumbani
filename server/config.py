@@ -33,7 +33,7 @@ class Settings:
         # Server / deployment
         self.app_name: str = "Agiza Nyumbani Marketplace"
         self.debug: bool = os.getenv("DEBUG", "1").lower() in ("1", "true", "yes")
-        self.host: str = os.getenv("HOST", "127.0.0.1")
+        self.host: str = os.getenv("HOST", "0.0.0.0")
         self.port: int = int(os.getenv("PORT", "5500"))
 
         # Database (PostgreSQL — required). Standard libpq connection string,

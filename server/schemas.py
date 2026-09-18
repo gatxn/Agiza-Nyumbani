@@ -61,7 +61,9 @@ class ProfileUpdateIn(BaseModel):
     state: Optional[str] = Field(default=None, max_length=80)
     country: Optional[str] = Field(default=None, max_length=60)
     postal_code: Optional[str] = Field(default=None, max_length=20)
-    profile_image: Optional[str] = Field(default=None, max_length=500)
+    # Stores a compressed data: URI (see customer-portal.js) — not a plain
+    # URL, so it needs far more headroom than a typical short text field.
+    profile_image: Optional[str] = Field(default=None, max_length=400000)
     current_mode: Optional[str] = Field(default=None)
 
 
@@ -82,7 +84,6 @@ class CheckoutIn(BaseModel):
     shipping_postal: str = Field(max_length=20, default="")
     shipping_phone: str = Field(default="", max_length=30)
     payment_method: str = Field(default="card")
-    promo_code: Optional[str] = Field(default=None, max_length=20)
     save_address: bool = False
     dropoff_lat: Optional[float] = Field(default=None, ge=-90, le=90)
     dropoff_lng: Optional[float] = Field(default=None, ge=-180, le=180)
@@ -102,6 +103,7 @@ class ProductIn(BaseModel):
     category_id: str = Field(min_length=1)
     type: str = Field(default="product", pattern="^(product|service)$")
     price: float = Field(ge=0)
+    discount_pct: int = Field(default=0, ge=0, le=90)
     pricing_type: str = Field(default="fixed", pattern="^(fixed|hourly)$")
     stock_quantity: int = Field(default=0, ge=0)
     unit: str = Field(default="", max_length=40)
@@ -144,10 +146,12 @@ class VendorApplicationIn(BaseModel):
     business_category: str = Field(max_length=80, default="")
     business_categories: Optional[list[str]] = Field(default=None)
     category_ids: Optional[list[str]] = Field(default=None)
-    legal_permit: str = Field(min_length=1, max_length=200)
+    legal_permit: Optional[str] = Field(default=None, max_length=200)
     bank_name: Optional[str] = Field(default=None, max_length=80)
     bank_routing: Optional[str] = Field(default=None, max_length=60)
     bank_account: Optional[str] = Field(default=None, max_length=60)
+    mobile_money_provider: Optional[str] = Field(default=None, max_length=40)
+    mobile_money_number: Optional[str] = Field(default=None, max_length=30)
     hours_mon_fri: Optional[str] = Field(default=None, max_length=40)
     hours_sat: Optional[str] = Field(default=None, max_length=40)
     hours_sun: Optional[str] = Field(default=None, max_length=40)

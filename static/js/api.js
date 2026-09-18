@@ -101,7 +101,7 @@ export const api = {
 
   // Checkout ---------------------------------------------------------------
   checkout: {
-    summary: (promoCode) => request('GET', `${BASE}/checkout/summary${qs({ promo_code: promoCode })}`),
+    summary: () => request('GET', `${BASE}/checkout/summary`),
     placeOrder: (data) => request('POST', `${BASE}/checkout`, data),
   },
 

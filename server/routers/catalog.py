@@ -9,7 +9,7 @@ import json
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from ..db import PgConnection, new_id, row_to_dict, utcnow_iso, vendor_category_names
+from ..db import PgConnection, discounted_price, new_id, row_to_dict, utcnow_iso, vendor_category_names
 from ..schemas import ReviewIn
 from ..security import get_current_user, get_db
 
@@ -41,6 +41,7 @@ def _product_dict(row, viewer: dict | None = None) -> dict:
         p["availability_slots"] = json.loads(p["availability_slots"]) if p["availability_slots"] else []
     except (ValueError, TypeError):
         p["availability_slots"] = []
+    p["discounted_price"] = discounted_price(p["price"], p.get("discount_pct"))
     return p
 
 

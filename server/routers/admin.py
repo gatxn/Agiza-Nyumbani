@@ -69,8 +69,13 @@ def update_user(user_id: str, body: UserAdminUpdateIn, user: dict = Depends(requ
 
 @router.get("/vendors")
 def list_vendors(user: dict = Depends(require_admin), conn: PgConnection = Depends(get_db)):
+    # vp.* must come BEFORE u.id: both tables have an `id` column, and when a
+    # dict-shaped row is built from duplicate column names, the later one in
+    # the SELECT list wins — u.id needs to be that winner (the frontend's
+    # admin actions call /api/admin/vendors/{v.id}/review expecting a user
+    # id), while vp.id is kept separately as vendor_profile_id.
     rows = conn.execute(
-        """SELECT u.id, u.username, u.email, u.created_at, vp.id AS vendor_profile_id, vp.*
+        """SELECT vp.*, vp.id AS vendor_profile_id, u.id, u.username, u.email, u.created_at
            FROM users u JOIN vendor_profiles vp ON vp.user_id = u.id
            ORDER BY (vp.approval_status = 'pending') DESC, u.created_at DESC""").fetchall()
     vendors = []
@@ -117,8 +122,12 @@ def review_vendor(user_id: str, body: VendorReviewIn, user: dict = Depends(requi
 
 @router.get("/drivers")
 def list_drivers(user: dict = Depends(require_admin), conn: PgConnection = Depends(get_db)):
+    # dp.* before u.id — same duplicate-column trap fixed in list_vendors
+    # above: driver_profiles also has its own `id`, and the frontend already
+    # reads `d.user_id` (unambiguous) for actions, but keep `id` resolving to
+    # the user id here too rather than leaving a shadowed footgun.
     rows = conn.execute(
-        """SELECT u.id, u.username, u.email, u.phone, u.created_at, dp.*
+        """SELECT dp.*, u.id, u.username, u.email, u.phone, u.created_at
            FROM users u JOIN driver_profiles dp ON dp.user_id = u.id
            ORDER BY (dp.approval_status = 'pending') DESC, u.created_at DESC""").fetchall()
     return {"drivers": [dict(r) for r in rows]}

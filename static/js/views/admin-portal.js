@@ -218,7 +218,7 @@ function renderAdminVendorsTab(vendors) {
               <th>${t('admin.businessContact')}</th>
               <th>${t('common.category')}</th>
               <th>${t('admin.legalLicense')}</th>
-              <th>${t('admin.bankAccount')}</th>
+              <th>${t('vendor.payoutDetails')}</th>
               <th>${t('common.status')}</th>
               <th style="text-align: right;">${t('admin.reviewAction')}</th>
             </tr>
@@ -251,8 +251,13 @@ function renderAdminVendorsTab(vendors) {
                     </button>
                   </td>
                   <td style="font-size: var(--text-xs); color: var(--text-muted);">
-                    ${v.bank_name || t('admin.directDeposit')}<br>
-                    <span style="font-family: var(--font-mono); font-size: 11px;">${v.bank_account ? t('admin.acct') + ': ' + escapeHtml(v.bank_account) : ''}</span>
+                    ${v.bank_name || v.bank_account ? `
+                      ${escapeHtml(v.bank_name || t('admin.directDeposit'))}<br>
+                      <span style="font-family: var(--font-mono); font-size: 11px;">${v.bank_account ? t('admin.acct') + ': ' + escapeHtml(v.bank_account) : ''}</span>
+                    ` : v.mobile_money_provider || v.mobile_money_number ? `
+                      ${escapeHtml(v.mobile_money_provider || t('vendor.mobileMoneyNumber'))}<br>
+                      <span style="font-family: var(--font-mono); font-size: 11px;">${escapeHtml(v.mobile_money_number || '')}</span>
+                    ` : t('driver.notSetYet')}
                   </td>
                   <td>
                     <span class="badge ${isApproved ? 'badge-success' : isPending ? 'badge-warning' : isSuspended ? 'badge-danger' : 'badge-neutral'}">

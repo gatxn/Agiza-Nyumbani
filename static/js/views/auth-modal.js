@@ -346,7 +346,7 @@ function attachAuthEvents(container) {
         window.marketplaceNavigate('/account?hub=apply');
         showToast(t('toast.signedIn'), t('toast.signedInMsg', { name: user.first_name || user.username }), 'success');
       } else {
-        window.marketplaceNavigate('/account');
+        window.marketplaceNavigateHome();
         showToast(t('toast.signedIn'), t('toast.signedInMsg', { name: user.first_name || user.username }), 'success');
       }
     } catch (err) {
@@ -442,7 +442,7 @@ function attachAuthEvents(container) {
       } else if (consumeVendorIntent()) {
         window.marketplaceNavigate('/account?hub=apply');
       } else {
-        window.marketplaceNavigate('/account');
+        window.marketplaceNavigateHome();
       }
       showToast(t('toast.accountCreated'), t('toast.accountCreatedMsg', { name: user.first_name || user.username }), 'success');
     } catch (err) {
@@ -603,7 +603,7 @@ function completeGoogleLogin(user) {
     window.marketplaceNavigate('/account?hub=apply');
     showToast(t('toast.signedIn'), t('toast.signedInMsg', { name: user.first_name || user.username }), 'success');
   } else {
-    window.marketplaceNavigate('/account');
+    window.marketplaceNavigateHome();
     showToast(t('toast.signedIn'), t('toast.signedInMsg', { name: user.first_name || user.username }), 'success');
   }
 }

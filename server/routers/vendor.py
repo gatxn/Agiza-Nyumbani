@@ -9,7 +9,7 @@ import json
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 
-from ..db import PgConnection, new_id, row_to_dict, utcnow_iso, vendor_category_ids, vendor_category_names
+from ..db import PgConnection, discounted_price, new_id, row_to_dict, utcnow_iso, vendor_category_ids, vendor_category_names
 from ..schemas import (
     BookingStatusIn,
     OrderStatusIn,
@@ -91,6 +91,7 @@ def _product_payload(conn: PgConnection, product_id: str) -> dict:
             p[key] = json.loads(p[key]) if p[key] else ([] if key != "specs" else {})
         except (ValueError, TypeError):
             p[key] = [] if key != "specs" else {}
+    p["discounted_price"] = discounted_price(p["price"], p.get("discount_pct"))
     return p
 
 
@@ -124,22 +125,26 @@ def apply_vendor(body: VendorApplicationIn, user: dict = Depends(get_current_use
                business_address = ?, business_category = ?, legal_permit = ?,
                legal_permit_status = 'Pending Verification', approval_status = 'pending',
                rejection_feedback = NULL, bank_name = ?, bank_routing = ?, bank_account = ?,
+               mobile_money_provider = ?, mobile_money_number = ?,
                hours_mon_fri = ?, hours_sat = ?, hours_sun = ? WHERE user_id = ?""",
             (body.business_name, body.business_description, body.business_address,
              primary, body.legal_permit, body.bank_name, body.bank_routing,
-             body.bank_account, body.hours_mon_fri, body.hours_sat, body.hours_sun, user["id"]),
+             body.bank_account, body.mobile_money_provider, body.mobile_money_number,
+             body.hours_mon_fri, body.hours_sat, body.hours_sun, user["id"]),
         )
     else:
         vp_id = new_id("vp")
         conn.execute(
             """INSERT INTO vendor_profiles (id, user_id, business_name, business_description,
                business_address, business_category, legal_permit, legal_permit_status,
-               approval_status, bank_name, bank_routing, bank_account, hours_mon_fri,
-               hours_sat, hours_sun) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+               approval_status, bank_name, bank_routing, bank_account,
+               mobile_money_provider, mobile_money_number, hours_mon_fri,
+               hours_sat, hours_sun) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (vp_id, user["id"], body.business_name, body.business_description,
              body.business_address, primary, body.legal_permit,
              "Pending Verification", "pending", body.bank_name, body.bank_routing,
-             body.bank_account, body.hours_mon_fri, body.hours_sat, body.hours_sun),
+             body.bank_account, body.mobile_money_provider, body.mobile_money_number,
+             body.hours_mon_fri, body.hours_sat, body.hours_sun),
         )
     _replace_vendor_categories(conn, vp_id, categories)
     conn.execute("UPDATE users SET vendor_status = 'PENDING' WHERE id = ?", (user["id"],))
@@ -183,6 +188,7 @@ def update_vendor_profile(body: VendorApplicationIn, user: dict = Depends(requir
         "business_name": body.business_name, "business_description": body.business_description,
         "business_address": body.business_address, "business_category": primary,
         "bank_name": body.bank_name, "bank_routing": body.bank_routing, "bank_account": body.bank_account,
+        "mobile_money_provider": body.mobile_money_provider, "mobile_money_number": body.mobile_money_number,
         "hours_mon_fri": body.hours_mon_fri, "hours_sat": body.hours_sat, "hours_sun": body.hours_sun,
     }
     if body.pickup_lat is not None and body.pickup_lng is not None:
@@ -215,12 +221,12 @@ def create_product(body: ProductIn, user: dict = Depends(require_approved_vendor
     pid = new_id("prod")
     conn.execute(
         """INSERT INTO products (id, vendor_id, vendor_name, category_id, category_name,
-           type, name, description, price, pricing_type, stock_quantity, unit,
+           type, name, description, price, discount_pct, pricing_type, stock_quantity, unit,
            duration_minutes, availability_days, availability_slots, images, specs,
            status, is_featured, created_at, updated_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (pid, user["id"], user.get("username", "Vendor"), body.category_id, category_name,
-         body.type, body.name, body.description, body.price, body.pricing_type,
+         body.type, body.name, body.description, body.price, body.discount_pct, body.pricing_type,
          body.stock_quantity, body.unit, body.duration_minutes,
          json.dumps(body.availability_days), json.dumps(body.availability_slots),
          json.dumps(body.images), json.dumps(body.specs), body.status,
@@ -246,11 +252,11 @@ def update_product(product_id: str, body: ProductIn, user: dict = Depends(requir
     category_name = category["name"] if category else "Uncategorized"
     conn.execute(
         """UPDATE products SET category_id = ?, category_name = ?, type = ?, name = ?,
-           description = ?, price = ?, pricing_type = ?, stock_quantity = ?, unit = ?,
+           description = ?, price = ?, discount_pct = ?, pricing_type = ?, stock_quantity = ?, unit = ?,
            duration_minutes = ?, availability_days = ?, availability_slots = ?, images = ?,
            specs = ?, status = ?, is_featured = ?, updated_at = ? WHERE id = ? AND vendor_id = ?""",
         (body.category_id, category_name, body.type, body.name, body.description,
-         body.price, body.pricing_type, body.stock_quantity, body.unit,
+         body.price, body.discount_pct, body.pricing_type, body.stock_quantity, body.unit,
          body.duration_minutes, json.dumps(body.availability_days),
          json.dumps(body.availability_slots), json.dumps(body.images),
          json.dumps(body.specs), body.status, 1 if body.is_featured else 0,

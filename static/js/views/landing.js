@@ -31,6 +31,7 @@ const HERO_SLIDESHOW_IMAGES = [
 let heroSlideshowTimer = null;
 
 export function renderLandingPage(container) {
+  const loggedIn = !!store.get('currentUser');
   const vendors = store.get('vendors') || [];
   const products = store.get('products') || [];
   const categories = (store.get('categories') || []).filter(c => c.slug !== 'all');
@@ -58,11 +59,13 @@ export function renderLandingPage(container) {
   container.innerHTML = `
     <!-- Fast Hero Section -->
     <section class="landing-hero">
-      <div class="landing-hero-slideshow" id="hero-slideshow" aria-hidden="true">
-        ${HERO_SLIDESHOW_IMAGES.map((file, i) => `
-          <img class="hero-slide${i === 0 ? ' active' : ''}" src="/images/${encodeURIComponent(file)}?v=1" alt="" loading="eager" fetchpriority="${i === 0 ? 'high' : 'low'}">
-        `).join('')}
-      </div>
+      ${loggedIn ? '' : `
+        <div class="landing-hero-slideshow" id="hero-slideshow" aria-hidden="true">
+          ${HERO_SLIDESHOW_IMAGES.map((file, i) => `
+            <img class="hero-slide${i === 0 ? ' active' : ''}" src="/images/${encodeURIComponent(file)}?v=1" alt="" loading="eager" fetchpriority="${i === 0 ? 'high' : 'low'}">
+          `).join('')}
+        </div>
+      `}
       <div class="landing-hero-decor" aria-hidden="true">
         <div class="hero-float-icon f1">
           <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"></path><path d="M3 6h18"></path><path d="M16 10a4 4 0 0 1-8 0"></path></svg>
@@ -83,12 +86,14 @@ export function renderLandingPage(container) {
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
             ${t('landing.badge')}
           </div>
-          <h1 class="landing-title">
-            ${t('landing.title')} <span>${t('landing.titleHighlight')}</span>
-          </h1>
-          <p class="landing-subtitle">
-            ${t('landing.subtitle')}
-          </p>
+          ${loggedIn ? '' : `
+            <h1 class="landing-title">
+              ${t('landing.title')} <span>${t('landing.titleHighlight')}</span>
+            </h1>
+            <p class="landing-subtitle">
+              ${t('landing.subtitle')}
+            </p>
+          `}
 
           <div class="landing-cta-group">
             <button class="btn btn-primary btn-lg" id="btn-landing-explore">
@@ -102,8 +107,8 @@ export function renderLandingPage(container) {
           </div>
 
           <!-- Hero Search + Vendor Action -->
-          <div class="hero-search-row">
-            <div class="hero-search">
+          <div class="hero-search-row" ${loggedIn ? 'style="width: 100%;"' : ''}>
+            <div class="hero-search" ${loggedIn ? 'style="max-width: 100%; flex: 1 1 auto;"' : ''}>
               <button type="button" class="hero-search-icon-btn" id="btn-landing-hero-search" aria-label="${t('landing.searchAria')}" title="${t('landing.searchBtn')}">
                 <svg class="hero-search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
               </button>
@@ -111,33 +116,45 @@ export function renderLandingPage(container) {
               <span class="hero-search-divider"></span>
               <span class="hero-search-location">${t('landing.allLocations')}</span>
             </div>
-            <button type="button" class="btn btn-primary btn-lg hero-vendor-btn" id="btn-landing-vendor-action" aria-label="${escapeHtml(vendor.label)}">
-              ${vendorSvg(vendor.icon)} ${vendor.label}
-            </button>
+            ${loggedIn ? '' : `
+              <button type="button" class="btn btn-primary btn-lg hero-vendor-btn" id="btn-landing-vendor-action" aria-label="${escapeHtml(vendor.label)}">
+                ${vendorSvg(vendor.icon)} ${vendor.label}
+              </button>
+            `}
+          </div>
+
+          ${loggedIn ? `
+            <div style="text-align: center; margin-top: var(--space-2);">
+              <button type="button" class="btn btn-primary btn-lg hero-vendor-btn" id="btn-landing-vendor-action" style="min-width: 320px;" aria-label="${escapeHtml(vendor.label)}">
+                ${vendorSvg(vendor.icon)} ${vendor.label}
+              </button>
+            </div>
+          ` : ''}
+        </div>
+
+        </div>
+
+      ${loggedIn ? '' : `
+        <!-- Fast Stats Bar -->
+        <div class="landing-stats-bar">
+          <div class="landing-stat-item">
+            <div class="landing-stat-num">${verifiedVendors.length}</div>
+            <div class="landing-stat-lbl">${t('landing.statPermits')}</div>
+          </div>
+          <div class="landing-stat-item">
+            <div class="landing-stat-num">${avgRating}/5</div>
+            <div class="landing-stat-lbl">${t('landing.statRating')}</div>
+          </div>
+          <div class="landing-stat-item">
+            <div class="landing-stat-num">${servicesCount}</div>
+            <div class="landing-stat-lbl">${t('landing.statBooking')}</div>
+          </div>
+          <div class="landing-stat-item">
+            <div class="landing-stat-num">10%</div>
+            <div class="landing-stat-lbl">${t('landing.statFee')}</div>
           </div>
         </div>
-
-        </div>
-
-      <!-- Fast Stats Bar -->
-      <div class="landing-stats-bar">
-        <div class="landing-stat-item">
-          <div class="landing-stat-num">${verifiedVendors.length}</div>
-          <div class="landing-stat-lbl">${t('landing.statPermits')}</div>
-        </div>
-        <div class="landing-stat-item">
-          <div class="landing-stat-num">${avgRating}/5</div>
-          <div class="landing-stat-lbl">${t('landing.statRating')}</div>
-        </div>
-        <div class="landing-stat-item">
-          <div class="landing-stat-num">${servicesCount}</div>
-          <div class="landing-stat-lbl">${t('landing.statBooking')}</div>
-        </div>
-        <div class="landing-stat-item">
-          <div class="landing-stat-num">10%</div>
-          <div class="landing-stat-lbl">${t('landing.statFee')}</div>
-        </div>
-      </div>
+      `}
     </section>
 
     <!-- Category Taxonomy Infinite Carousel -->

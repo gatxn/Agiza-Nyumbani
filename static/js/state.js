@@ -146,6 +146,8 @@ class Store {
         id: it.product_id,
         name: it.name,
         price: it.price,
+        discount_pct: it.discount_pct || 0,
+        unit_price: it.unit_price ?? it.price,
         type: it.type,
         images: it.images || [],
         vendor_id: it.vendor_id,

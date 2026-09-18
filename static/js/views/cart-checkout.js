@@ -17,7 +17,6 @@ import { getCurrentPosition } from '../geolocation.js';
 
 let checkoutStep = 1; // 1: Address, 2: Payment, 3: Review, 4: Receipt
 let lastSummary = null; // server-validated totals
-let appliedPromoCode = '';
 let checkoutAddress = {};
 let checkoutDropoff = null; // { lat, lng } | null — optional precise delivery pin
 let checkoutPayment = 'card';
@@ -76,18 +75,20 @@ export function hideCartDrawer() {
 
 function drawerEstimate() {
   const cart = store.get('cart') || [];
-  const subtotal = cart.reduce((sum, item) => sum + (item.product.price * item.quantity), 0);
+  // unit_price already reflects any vendor-set listing discount (see
+  // server/routers/cart.py) — no customer-facing promo code exists anymore.
+  const subtotal = cart.reduce((sum, item) => sum + (item.product.unit_price * item.quantity), 0);
+  const savings = cart.reduce((sum, item) => sum + ((item.product.price - item.product.unit_price) * item.quantity), 0);
   const tax = subtotal * (cfg().taxRate || 0.05);
   const threshold = cfg().freeShippingThreshold || 500000;
   const shipping = subtotal > 0 && subtotal <= threshold ? (cfg().shippingFee || 25000) : 0;
-  const discount = (lastSummary && lastSummary.totals && lastSummary.totals.discount_amount) || 0;
-  const total = Math.max(0, subtotal + tax + shipping - discount);
-  return { subtotal, tax, shipping, discount, total };
+  const total = subtotal + tax + shipping;
+  return { subtotal, tax, shipping, savings, total };
 }
 
 function renderCartDrawer(container) {
   const cart = store.get('cart') || [];
-  const { subtotal, tax, shipping, discount, total } = drawerEstimate();
+  const { subtotal, tax, shipping, savings, total } = drawerEstimate();
 
   container.innerHTML = `
     <div class="drawer-container">
@@ -130,27 +131,18 @@ function renderCartDrawer(container) {
                       <span class="qty-val">${item.quantity}</span>
                       <button class="qty-btn" onclick="window.marketplaceUpdateCartQty('${item.product.id}', ${item.quantity + 1})">+</button>
                     </div>
-                    <div style="font-size: var(--text-sm); font-weight: var(--font-bold); color: var(--text-main);">
-                      ${formatMoney(item.product.price * item.quantity)}
+                    <div style="text-align: right;">
+                      ${item.product.discount_pct > 0 ? `
+                        <div style="font-size: 11px; color: var(--text-subtle); text-decoration: line-through;">${formatMoney(item.product.price * item.quantity)}</div>
+                      ` : ''}
+                      <div style="font-size: var(--text-sm); font-weight: var(--font-bold); color: ${item.product.discount_pct > 0 ? 'var(--danger)' : 'var(--text-main)'};">
+                        ${formatMoney(item.product.unit_price * item.quantity)}
+                      </div>
                     </div>
                   </div>
                 </div>
               </div>
             `).join('')}
-          </div>
-
-          <!-- Promo Code Box (validated server-side) -->
-          <div style="margin-top: var(--space-6); background: var(--bg-subtle); padding: var(--space-3); border-radius: var(--radius-md); border: 1px solid var(--border-color);">
-            <div style="font-size: var(--text-xs); font-weight: var(--font-bold); color: var(--text-muted); margin-bottom: var(--space-1);">${t('cart.promoCode')}</div>
-            <div class="flex gap-2">
-              <input type="text" class="form-input form-input-sm" id="cart-promo-input" placeholder="${t('cart.promoPlaceholder')}" value="${appliedPromoCode}" style="text-transform: uppercase;">
-              <button class="btn btn-secondary btn-sm" id="btn-apply-promo">${t('common.apply')}</button>
-            </div>
-            ${discount > 0 ? `
-              <div style="font-size: 11px; color: var(--success); margin-top: 4px; font-weight: var(--font-semibold);">
-                ✓ ${t('cart.couponApplied', { code: appliedPromoCode, pct: Math.round((discount / subtotal) * 100) })}
-              </div>
-            ` : ''}
           </div>
 
           <!-- Financial Breakdown (estimate; final totals are server-computed) -->
@@ -159,6 +151,11 @@ function renderCartDrawer(container) {
               <span>${t('common.subtotal')}</span>
               <span>${formatMoney(subtotal)}</span>
             </div>
+            ${savings > 0 ? `
+              <div style="font-size: 11px; color: var(--success); font-weight: var(--font-semibold); text-align: right; margin-top: -2px;">
+                🎉 ${t('cart.youSaved', { amount: formatMoney(savings) })}
+              </div>
+            ` : ''}
             <div class="summary-row">
               <span>${t('cart.estTax')}</span>
               <span>${formatMoney(tax)}</span>
@@ -167,12 +164,6 @@ function renderCartDrawer(container) {
               <span>${t('common.shipping')}</span>
               <span>${shipping === 0 ? `<strong style="color:var(--success);">${t('common.free')}</strong>` : formatMoney(shipping)}</span>
             </div>
-            ${discount > 0 ? `
-              <div class="summary-row" style="color: var(--success);">
-                <span>${t('common.discount')} (${appliedPromoCode})</span>
-                <span>-${formatMoney(discount)}</span>
-              </div>
-            ` : ''}
             <div class="summary-row total-row">
               <span>${t('common.total')}</span>
               <span>${formatMoney(total)}</span>
@@ -220,32 +211,6 @@ function attachCartEvents(container) {
     btnBrowse.addEventListener('click', () => {
       closeCartDrawer();
       navigate('/products');
-    });
-  }
-
-  // Promo (validated server-side via checkout summary)
-  const btnPromo = container.querySelector('#btn-apply-promo');
-  const promoInput = container.querySelector('#cart-promo-input');
-  if (btnPromo && promoInput) {
-    btnPromo.addEventListener('click', async () => {
-      const code = promoInput.value.trim().toUpperCase();
-      if (!code) {
-        appliedPromoCode = '';
-        lastSummary = null;
-        renderCartDrawer(container);
-        return;
-      }
-      try {
-        const summary = await api.checkout.summary(code);
-        appliedPromoCode = code;
-        lastSummary = summary;
-        showToast(t('toast.promoApplied'), t('toast.promoValid'), 'success');
-      } catch (err) {
-        appliedPromoCode = '';
-        lastSummary = null;
-        showToast(t('toast.invalidCoupon'), t('toast.invalidCouponMsg'), 'error');
-      }
-      renderCartDrawer(container);
     });
   }
 
@@ -463,7 +428,7 @@ async function loadCheckoutReview(container) {
   if (!body) return;
   const placeBtn = container.querySelector('#btn-chk-place-order');
   try {
-    const summary = await api.checkout.summary(appliedPromoCode || '');
+    const summary = await api.checkout.summary();
     lastSummary = summary;
     const totals = summary.totals;
 
@@ -479,16 +444,23 @@ async function loadCheckoutReview(container) {
         ${summary.items.map(i => `
           <div class="flex justify-between items-center" style="font-size: var(--text-xs); margin-bottom: 4px;">
             <span>${i.quantity}x ${escapeHtml(i.name)} <span style="color:var(--text-muted);">(${escapeHtml(i.vendor_name)})</span></span>
-            <strong>${formatMoney(i.line_total)}</strong>
+            <strong>
+              ${i.discount_pct > 0 ? `<span style="color: var(--text-subtle); text-decoration: line-through; font-weight: normal; margin-right: 4px;">${formatMoney(i.price * i.quantity)}</span>` : ''}
+              ${formatMoney(i.line_total)}
+            </strong>
           </div>
         `).join('')}
       </div>
 
       <div class="cart-financial-summary">
         <div class="summary-row"><span>${t('common.subtotal')}:</span><span>${formatMoney(totals.subtotal)}</span></div>
+        ${totals.discount_amount > 0 ? `
+          <div style="font-size: 11px; color: var(--success); font-weight: var(--font-semibold); text-align: right; margin-top: -2px;">
+            🎉 ${t('cart.youSaved', { amount: formatMoney(totals.discount_amount) })}
+          </div>
+        ` : ''}
         <div class="summary-row"><span>${t('cart.taxes')}:</span><span>${formatMoney(totals.tax_amount)}</span></div>
         <div class="summary-row"><span>${t('common.shipping')}:</span><span>${formatMoney(totals.shipping_fee)}</span></div>
-        ${totals.discount_amount > 0 ? `<div class="summary-row" style="color:var(--success);"><span>${t('common.discount')}:</span><span>-${formatMoney(totals.discount_amount)}</span></div>` : ''}
         <div class="summary-row total-row"><span>${t('cart.totalAuthorized')}:</span><span style="color:var(--primary);">${formatMoney(totals.total_amount)}</span></div>
       </div>
 
@@ -594,13 +566,11 @@ function attachCheckoutEvents(container) {
         const res = await api.checkout.placeOrder({
           ...checkoutAddress,
           payment_method: checkoutPayment,
-          promo_code: appliedPromoCode || null,
           dropoff_lat: checkoutDropoff?.lat ?? null,
           dropoff_lng: checkoutDropoff?.lng ?? null,
         });
         lastReceipt = res;
         lastSummary = null;
-        appliedPromoCode = '';
         checkoutDropoff = null;
         store.setCartFromServer({ items: [], count: 0, subtotal: 0 });
         closeCheckoutModal();
@@ -699,7 +669,10 @@ function renderReceiptOrder(order) {
               <tr>
                 <td>${escapeHtml(i.name)}</td>
                 <td style="text-align: center;">${i.quantity}</td>
-                <td style="text-align: right;">${formatMoney(i.price)}</td>
+                <td style="text-align: right;">
+                  ${i.original_price ? `<span style="color: var(--text-subtle); text-decoration: line-through; margin-right: 4px;">${formatMoney(i.original_price)}</span>` : ''}
+                  ${formatMoney(i.price)}
+                </td>
                 <td style="text-align: right; font-weight: bold;">${formatMoney(i.price * i.quantity)}</td>
               </tr>
             `).join('')}
@@ -717,9 +690,13 @@ function renderReceiptOrder(order) {
 
         <div class="cart-financial-summary" style="width: 240px;">
           <div class="summary-row"><span>${t('common.subtotal')}:</span><span>${formatMoney(order.subtotal)}</span></div>
+          ${order.discount_amount > 0 ? `
+            <div style="font-size: 11px; color: var(--success); font-weight: var(--font-semibold); text-align: right; margin-top: -2px;">
+              🎉 ${t('cart.youSaved', { amount: formatMoney(order.discount_amount) })}
+            </div>
+          ` : ''}
           <div class="summary-row"><span>${t('cart.taxes')}:</span><span>${formatMoney(order.tax_amount)}</span></div>
           <div class="summary-row"><span>${t('common.shipping')}:</span><span>${formatMoney(order.shipping_fee)}</span></div>
-          ${order.discount_amount > 0 ? `<div class="summary-row" style="color:var(--success);"><span>${t('common.discount')}:</span><span>-${formatMoney(order.discount_amount)}</span></div>` : ''}
           <div class="summary-row total-row"><span>${t('cart.totalPaid')}:</span><span style="color:var(--primary);">${formatMoney(order.total_amount)}</span></div>
         </div>
       </div>

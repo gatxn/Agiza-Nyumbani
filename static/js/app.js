@@ -328,13 +328,15 @@ function renderHeader() {
             <span class="user-name-text">${escapeHtml(user?.first_name || t('common.driver'))}</span>
           </button>
         ` : `
-          <button class="header-btn" onclick="window.marketplaceNavigate('/account');" style="background: var(--primary-subtle); color: var(--primary); border-color: var(--primary);">
+          <button class="header-btn" onclick="window.marketplaceNavigate('/account');" ${['user-hub', 'customer-portal', 'vendor-portal'].includes(activeView) ? 'style="background: var(--primary-subtle); color: var(--primary); border-color: var(--primary);"' : ''}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
             ${t('header.myHub')}
           </button>
-          <button class="user-menu-btn" id="btn-auth-trigger" onclick="window.marketplaceNavigate('/account');">
-            <div class="user-avatar">
-              ${(user?.first_name || 'U')[0]}
+          <button class="user-menu-btn" id="btn-auth-trigger" onclick="window.marketplaceNavigate('/account?tab=profile');">
+            <div class="user-avatar" style="overflow: hidden;">
+              ${user?.profile_image
+                ? `<img src="${escapeHtml(user.profile_image)}" alt="" style="width: 100%; height: 100%; object-fit: cover; border-radius: inherit;">`
+                : (user?.first_name || 'U')[0]}
             </div>
             <span class="user-name-text">${escapeHtml(user?.first_name || 'Account')}</span>
           </button>
@@ -486,10 +488,13 @@ function renderActiveView() {
   const view = store.get('activeView') || 'landing';
 
   // Every route except landing gets the brand-yellow page backdrop (see
-  // views.css `body.view-bg-tinted`) — the landing page is left untouched,
-  // it has its own dedicated hero/slideshow background treatment.
+  // views.css `body.view-bg-tinted`) — a signed-out visitor on landing keeps
+  // the dedicated hero/slideshow background instead, but a signed-in user
+  // returning to landing gets the same solid backdrop as every other page
+  // (landing.js also skips the marketing headline + slideshow for them).
   const NON_LANDING_VIEWS = ['admin-portal', 'user-hub', 'customer-portal', 'vendor-portal', 'storefront', 'delivery-portal'];
-  document.body.classList.toggle('view-bg-tinted', NON_LANDING_VIEWS.includes(view));
+  const landingSignedIn = view === 'landing' && !!store.get('currentUser');
+  document.body.classList.toggle('view-bg-tinted', NON_LANDING_VIEWS.includes(view) || landingSignedIn);
 
   // Protected route guards (server/state store is the source of truth)
   if (view === 'admin-portal') {

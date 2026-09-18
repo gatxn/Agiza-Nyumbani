@@ -25,7 +25,8 @@ import { store } from './state.js';
 const VALID_TABS = {
   vendor: new Set(['catalog', 'bookings', 'orders', 'settings']),
   admin: new Set(['vendors', 'payments', 'users', 'categories', 'drivers', 'deliveries']),
-  driver: new Set(['available', 'active', 'history', 'settings'])
+  driver: new Set(['available', 'active', 'history', 'settings']),
+  customer: new Set(['orders', 'bookings', 'profile'])
 };
 
 let syncTimer = null;
@@ -67,7 +68,8 @@ export function parseRoute(path) {
     return { name: 'checkout', overlay: 'checkout' };
   }
   if (parts[0] === 'account') {
-    return { name: 'account', view: 'user-hub', hubMode: query.hub === 'apply' ? 'apply' : 'customer' };
+    const tab = VALID_TABS.customer.has(query.tab) ? query.tab : 'orders';
+    return { name: 'account', view: 'user-hub', hubMode: query.hub === 'apply' ? 'apply' : 'customer', tab };
   }
   if (parts[0] === 'vendor') {
     const tab = VALID_TABS.vendor.has(query.tab) ? query.tab : 'catalog';
@@ -152,6 +154,7 @@ export function applyRoute(route = parseRoute()) {
     applyStorefrontQuery(route.query || {});
   } else if (route.name === 'account') {
     store.set('hubMode', route.hubMode || 'customer');
+    if (window.marketplaceSetCustomerTab) window.marketplaceSetCustomerTab(route.tab);
   } else if (route.name === 'vendor') {
     store.set('hubMode', 'vendor');
     if (window.marketplaceSetVendorTab) window.marketplaceSetVendorTab(route.tab);

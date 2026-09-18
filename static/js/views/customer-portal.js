@@ -16,6 +16,14 @@ import { api, ApiError } from '../api.js';
 
 let activeCustomerTab = 'orders'; // 'orders' | 'bookings' | 'profile'
 let customerDataLoaded = false;
+// null = untouched this render (keep the saved photo); '' = remove; else a
+// freshly-picked, resized data: URI staged until "Save Profile Changes".
+let pendingProfileImage = null;
+
+// Router hook: apply a tab from the URL (e.g. /account?tab=profile).
+window.marketplaceSetCustomerTab = (tab) => {
+  activeCustomerTab = tab;
+};
 
 export async function renderCustomerPortal(container) {
   if (!customerDataLoaded) {
@@ -313,6 +321,7 @@ function renderBookingsTab(bookings) {
 }
 
 function renderProfileTab(user) {
+  pendingProfileImage = null;
   return `
     <div class="card" style="max-width: 680px;">
       <h3 style="font-size: var(--text-lg); font-weight: var(--font-bold); color: var(--text-main); margin-bottom: var(--space-4);">
@@ -320,14 +329,30 @@ function renderProfileTab(user) {
       </h3>
 
       <form id="form-customer-profile" onsubmit="event.preventDefault(); window.marketplaceSaveCustomerProfile();">
+        <div class="flex items-center gap-4" style="margin-bottom: var(--space-5);">
+          <div class="user-avatar" id="cust-avatar-preview" style="width: 72px; height: 72px; font-size: var(--text-xl); overflow: hidden; flex-shrink: 0;">
+            ${avatarInnerHtml(user)}
+          </div>
+          <div>
+            <input type="file" id="cust-avatar-input" accept="image/png,image/jpeg,image/webp" style="display: none;">
+            <div class="flex gap-2">
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-cust-change-photo">${t('customer.changePhoto')}</button>
+              ${user?.profile_image ? `
+                <button type="button" class="btn btn-outline btn-sm" id="btn-cust-remove-photo" style="color: var(--danger); border-color: var(--danger);">${t('customer.removePhoto')}</button>
+              ` : ''}
+            </div>
+            <div style="font-size: 11px; color: var(--text-muted); margin-top: 4px;">${t('customer.photoHint')}</div>
+          </div>
+        </div>
+
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-4);">
           <div class="form-group">
-            <label class="form-label">${t('customer.firstName')}</label>
-            <input type="text" class="form-input" id="cust-first-name" value="${escapeHtml(user?.first_name || '')}" placeholder="${t('customer.firstName')}">
+            <label class="form-label">${t('common.firstName')}</label>
+            <input type="text" class="form-input" id="cust-first-name" value="${escapeHtml(user?.first_name || '')}" placeholder="${t('common.firstName')}">
           </div>
           <div class="form-group">
-            <label class="form-label">${t('customer.lastName')}</label>
-            <input type="text" class="form-input" id="cust-last-name" value="${escapeHtml(user?.last_name || '')}" placeholder="${t('customer.lastName')}">
+            <label class="form-label">${t('common.lastName')}</label>
+            <input type="text" class="form-input" id="cust-last-name" value="${escapeHtml(user?.last_name || '')}" placeholder="${t('common.lastName')}">
           </div>
         </div>
 
@@ -424,14 +449,103 @@ function attachCustomerPortalEvents(container) {
       state: document.getElementById('cust-state')?.value.trim() || '',
       postal_code: document.getElementById('cust-zip')?.value.trim() || '',
     };
+    if (pendingProfileImage !== null) payload.profile_image = pendingProfileImage;
     try {
       const res = await api.auth.updateProfile(payload);
       store.set('currentUser', res.user);
+      pendingProfileImage = null;
       showToast(t('toast.profileUpdated'), t('toast.profileUpdatedMsg'), 'success');
     } catch (err) {
       showToast(t('toast.saveFailed'), err.detail || err.message || '', 'error');
     }
   };
+
+  // Profile picture: resized client-side (no upload backend exists yet) and
+  // staged in `pendingProfileImage` until the form is actually submitted.
+  const btnChangePhoto = container.querySelector('#btn-cust-change-photo');
+  const avatarInput = container.querySelector('#cust-avatar-input');
+  if (btnChangePhoto && avatarInput) {
+    btnChangePhoto.addEventListener('click', () => avatarInput.click());
+    avatarInput.addEventListener('change', async () => {
+      const file = avatarInput.files?.[0];
+      if (!file) return;
+      try {
+        const dataUrl = await resizeImageToDataUrl(file);
+        pendingProfileImage = dataUrl;
+        const preview = container.querySelector('#cust-avatar-preview');
+        if (preview) {
+          preview.innerHTML = `<img src="${dataUrl}" alt="" style="width: 100%; height: 100%; object-fit: cover; border-radius: inherit;">`;
+        }
+      } catch (err) {
+        showToast(t('toast.invalidImage'), t('toast.invalidImageMsg'), 'error');
+      } finally {
+        avatarInput.value = '';
+      }
+    });
+  }
+
+  const btnRemovePhoto = container.querySelector('#btn-cust-remove-photo');
+  if (btnRemovePhoto) {
+    btnRemovePhoto.addEventListener('click', () => {
+      pendingProfileImage = '';
+      const preview = container.querySelector('#cust-avatar-preview');
+      if (preview) preview.innerHTML = avatarInnerHtml({ ...store.get('currentUser'), profile_image: null });
+      btnRemovePhoto.remove();
+    });
+  }
+}
+
+function avatarInnerHtml(user) {
+  if (user?.profile_image) {
+    return `<img src="${escapeHtml(user.profile_image)}" alt="${escapeHtml(user.first_name || 'User')}" style="width: 100%; height: 100%; object-fit: cover; border-radius: inherit;">`;
+  }
+  return (user?.first_name || user?.username || 'U')[0].toUpperCase();
+}
+
+// The three universally-supported web raster formats — matches the file
+// input's `accept` attribute above, but `accept` is only a picker hint (a
+// user can still drag-and-drop or "All Files" past it), so this is the
+// actual enforcement. Deliberately excludes SVG (can carry embedded script/
+// markup) and anything the picker wouldn't have offered anyway (GIF, BMP,
+// TIFF, HEIC, AVIF, ...).
+const ALLOWED_AVATAR_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const MAX_AVATAR_UPLOAD_BYTES = 5 * 1024 * 1024; // 5MB — a standard avatar-upload cap, checked before we even try to decode it
+const AVATAR_MAX_DIMENSION = 256; // resized client-side so the data: URI stays small
+
+// Reads an image file, downsizes it to a small square-ish JPEG, and resolves
+// a data: URI — there is no file-upload/storage backend in this app, so the
+// compressed image is stored directly on the user row (server/schemas.py
+// ProfileUpdateIn.profile_image) instead of adding new upload infrastructure.
+function resizeImageToDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    if (!ALLOWED_AVATAR_TYPES.has(file.type) || file.size > MAX_AVATAR_UPLOAD_BYTES) {
+      reject(new Error('ERR_INVALID_IMAGE'));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('ERR_INVALID_IMAGE'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('ERR_INVALID_IMAGE'));
+      img.onload = () => {
+        let { width, height } = img;
+        if (width > height && width > AVATAR_MAX_DIMENSION) {
+          height = Math.round(height * (AVATAR_MAX_DIMENSION / width));
+          width = AVATAR_MAX_DIMENSION;
+        } else if (height > AVATAR_MAX_DIMENSION) {
+          width = Math.round(width * (AVATAR_MAX_DIMENSION / height));
+          height = AVATAR_MAX_DIMENSION;
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        canvas.getContext('2d').drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', 0.82));
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
 }
 
 function escapeHtml(str) {

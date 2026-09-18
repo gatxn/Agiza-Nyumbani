@@ -1403,6 +1403,10 @@ body.view-bg-tinted .product-card {
     padding-top: var(--space-3);
     padding-bottom: var(--space-3);
   }
+  .header-actions {
+    flex-wrap: wrap;
+    row-gap: var(--space-2);
+  }
   .search-wrapper {
     order: 3;
     max-width: 100%;
@@ -1843,10 +1847,9 @@ body.view-bg-tinted .product-card {
 .offering-mini-name {
   font-weight: var(--font-semibold);
   color: var(--text-main);
-  display: flex;
-  align-items: center;
-  gap: 6px;
+  display: block;
   max-width: 70%;
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1855,6 +1858,7 @@ body.view-bg-tinted .product-card {
 .offering-mini-price {
   font-weight: var(--font-bold);
   color: var(--primary);
+  flex-shrink: 0;
 }
 
 .business-card-footer {
@@ -2007,17 +2011,11 @@ body.view-bg-tinted .product-card {
     padding: var(--space-4) var(--space-2);
   }
 
+  /* At this width the arrows have nowhere to sit without overlapping the
+     first/last card's text — the viewport already supports drag/swipe
+     (see category-carousel.js pointer handlers), so hide them here instead. */
   .category-carousel-arrow {
-    width: 36px;
-    height: 36px;
-  }
-
-  .category-carousel-arrow.prev {
-    left: -8px;
-  }
-
-  .category-carousel-arrow.next {
-    right: -8px;
+    display: none;
   }
 
   .hero-search-row {

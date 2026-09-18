@@ -20,48 +20,47 @@ from .cart import cart_items
 router = APIRouter(prefix="/api/checkout", tags=["checkout"])
 
 
-def compute_order_totals(subtotal: float, promo_pct: int = 0) -> dict:
-    discount = round(subtotal * (promo_pct / 100), 2) if promo_pct else 0.0
+def _item_savings(it: dict) -> float:
+    """Total saved on one cart line from its vendor-set listing discount
+    (product.discount_pct) — there is no customer-facing promo code; a
+    discount is something the vendor sets directly on the listing."""
+    return round((it["price"] - it["unit_price"]) * it["quantity"], 2)
+
+
+def compute_order_totals(subtotal: float, savings: float = 0.0) -> dict:
+    """`subtotal` is already net of any vendor listing discounts (see
+    cart.py::cart_items — each line uses the discounted unit price). `savings`
+    is informational only (what to show the customer as "you saved X"), not
+    subtracted again here."""
     tax = round(subtotal * settings.tax_rate, 2)
     shipping = 0.0 if subtotal > settings.free_shipping_threshold else settings.shipping_fee
-    total = round(subtotal + tax + shipping - discount, 2)
+    total = round(subtotal + tax + shipping, 2)
     return {
         "subtotal": round(subtotal, 2),
         "tax_amount": round(tax, 2),
         "shipping_fee": round(shipping, 2),
-        "discount_amount": round(discount, 2),
+        "discount_amount": round(savings, 2),
         "total_amount": round(total, 2),
     }
 
 
-def _resolve_promo(conn: PgConnection, code: str | None) -> int:
-    if not code:
-        return 0
-    row = conn.execute("SELECT discount_pct, active FROM promo_codes WHERE code = ?",
-                       (code.strip().upper(),)).fetchone()
-    if not row or not row["active"]:
-        raise HTTPException(status_code=400, detail="Invalid or expired promo code.")
-    return row["discount_pct"]
-
-
 @router.get("/summary")
-def checkout_summary(promo_code: str = "", user: dict = Depends(get_current_user),
-                     conn: PgConnection = Depends(get_db)):
+def checkout_summary(user: dict = Depends(get_current_user), conn: PgConnection = Depends(get_db)):
     items = cart_items(conn, user["id"])
     if not items:
         raise HTTPException(status_code=400, detail="Your cart is empty.")
-    promo_pct = _resolve_promo(conn, promo_code or None)
     subtotal = round(sum(i["line_total"] for i in items), 2)
-    totals = compute_order_totals(subtotal, promo_pct)
-    totals["promo_code"] = (promo_code or "").upper() if promo_pct else None
+    savings = round(sum(_item_savings(i) for i in items), 2)
+    totals = compute_order_totals(subtotal, savings)
     # Per-vendor split shipping preview.
     by_vendor: dict[str, dict] = {}
     for it in items:
-        v = by_vendor.setdefault(it["vendor_id"], {"vendor_name": it["vendor_name"], "items": [], "subtotal": 0.0})
+        v = by_vendor.setdefault(it["vendor_id"], {"vendor_name": it["vendor_name"], "items": [], "subtotal": 0.0, "savings": 0.0})
         v["items"].append(it)
         v["subtotal"] = round(v["subtotal"] + it["line_total"], 2)
+        v["savings"] = round(v["savings"] + _item_savings(it), 2)
     for v in by_vendor.values():
-        t = compute_order_totals(v["subtotal"], promo_pct)
+        t = compute_order_totals(v["subtotal"], v["savings"])
         v["shipping_fee"] = t["shipping_fee"]
         v["total_amount"] = t["total_amount"]
     return {
@@ -87,8 +86,6 @@ def place_order(body: CheckoutIn, user: dict = Depends(get_current_user),
     if not body.shipping_street.strip() or not body.shipping_city.strip():
         raise HTTPException(status_code=422, detail="Shipping address is required.")
 
-    promo_pct = _resolve_promo(conn, body.promo_code)
-
     # Group by vendor -> one order per vendor (real multi-vendor support).
     by_vendor: dict[str, list[dict]] = {}
     for it in items:
@@ -112,7 +109,8 @@ def place_order(body: CheckoutIn, user: dict = Depends(get_current_user),
     try:
         for vendor_id, vitems in by_vendor.items():
             subtotal = round(sum(i["line_total"] for i in vitems), 2)
-            totals = compute_order_totals(subtotal, promo_pct)
+            savings = round(sum(_item_savings(i) for i in vitems), 2)
+            totals = compute_order_totals(subtotal, savings)
             vendor = conn.execute("SELECT vp.business_name AS vendor_name FROM users u "
                                   "LEFT JOIN vendor_profiles vp ON vp.user_id = u.id WHERE u.id = ?",
                                   (vendor_id,)).fetchone()
@@ -123,23 +121,24 @@ def place_order(body: CheckoutIn, user: dict = Depends(get_current_user),
             conn.execute(
                 """INSERT INTO orders (id, order_number, customer_id, customer_name, vendor_id,
                    vendor_name, order_status, payment_status, payment_method, subtotal,
-                   tax_amount, shipping_fee, discount_amount, promo_code, total_amount,
+                   tax_amount, shipping_fee, discount_amount, total_amount,
                    shipping_recipient, shipping_street, shipping_city, shipping_state,
                    shipping_postal, shipping_phone, dropoff_lat, dropoff_lng, created_at, updated_at)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (order_id, order_number, user["id"], customer_name.strip(), vendor_id,
                  vendor_name, "processing", "pending", body.payment_method,
                  totals["subtotal"], totals["tax_amount"], totals["shipping_fee"],
-                 totals["discount_amount"], (body.promo_code or "").upper() if body.promo_code else None,
+                 totals["discount_amount"],
                  totals["total_amount"], body.shipping_recipient.strip(), body.shipping_street.strip(),
                  body.shipping_city.strip(), body.shipping_state.strip(), body.shipping_postal.strip(),
                  body.shipping_phone.strip(), body.dropoff_lat, body.dropoff_lng, now, now),
             )
             for it in vitems:
                 conn.execute(
-                    """INSERT INTO order_items (order_id, product_id, name, price, quantity, thumb)
-                       VALUES (?,?,?,?,?,?)""",
-                    (order_id, it["product_id"], it["name"], it["price"], it["quantity"],
+                    """INSERT INTO order_items (order_id, product_id, name, price, original_price, quantity, thumb)
+                       VALUES (?,?,?,?,?,?,?)""",
+                    (order_id, it["product_id"], it["name"], it["unit_price"],
+                     it["price"] if it["price"] != it["unit_price"] else None, it["quantity"],
                      it["images"][0] if it["images"] else ""),
                 )
                 if it["type"] == "product":

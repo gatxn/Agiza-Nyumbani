@@ -72,6 +72,8 @@ CREATE TABLE IF NOT EXISTS vendor_profiles (
   bank_name           TEXT,
   bank_routing        TEXT,
   bank_account        TEXT,
+  mobile_money_provider TEXT,
+  mobile_money_number TEXT,
   hours_mon_fri       TEXT,
   hours_sat           TEXT,
   hours_sun           TEXT,
@@ -131,6 +133,7 @@ CREATE TABLE IF NOT EXISTS products (
   name               TEXT NOT NULL,
   description        TEXT,
   price              DOUBLE PRECISION NOT NULL DEFAULT 0 CHECK (price >= 0),
+  discount_pct       INTEGER NOT NULL DEFAULT 0 CHECK (discount_pct >= 0 AND discount_pct <= 90),
   pricing_type       TEXT NOT NULL DEFAULT 'fixed' CHECK (pricing_type IN ('fixed','hourly')),
   stock_quantity     INTEGER NOT NULL DEFAULT 0,
   unit               TEXT,
@@ -198,6 +201,7 @@ CREATE TABLE IF NOT EXISTS order_items (
   product_id TEXT,
   name       TEXT NOT NULL,
   price      DOUBLE PRECISION NOT NULL DEFAULT 0,
+  original_price DOUBLE PRECISION,
   quantity   INTEGER NOT NULL DEFAULT 1,
   thumb      TEXT
 );
@@ -328,12 +332,6 @@ CREATE TABLE IF NOT EXISTS email_otps (
 
 CREATE INDEX IF NOT EXISTS idx_email_otps_user ON email_otps(user_id);
 
-CREATE TABLE IF NOT EXISTS promo_codes (
-  code       TEXT PRIMARY KEY,
-  discount_pct INTEGER NOT NULL,
-  active     INTEGER NOT NULL DEFAULT 1
-);
-
 CREATE TABLE IF NOT EXISTS app_settings (
   key   TEXT PRIMARY KEY,
   value TEXT
@@ -345,6 +343,10 @@ CREATE TABLE IF NOT EXISTS app_settings (
 ALTER TABLE users ADD COLUMN IF NOT EXISTS driver_status TEXT NOT NULL DEFAULT 'NOT_DRIVER';
 ALTER TABLE vendor_profiles ADD COLUMN IF NOT EXISTS pickup_lat DOUBLE PRECISION;
 ALTER TABLE vendor_profiles ADD COLUMN IF NOT EXISTS pickup_lng DOUBLE PRECISION;
+ALTER TABLE vendor_profiles ADD COLUMN IF NOT EXISTS mobile_money_provider TEXT;
+ALTER TABLE vendor_profiles ADD COLUMN IF NOT EXISTS mobile_money_number TEXT;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS discount_pct INTEGER NOT NULL DEFAULT 0 CHECK (discount_pct >= 0 AND discount_pct <= 90);
+ALTER TABLE order_items ADD COLUMN IF NOT EXISTS original_price DOUBLE PRECISION;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS dropoff_lat DOUBLE PRECISION;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS dropoff_lng DOUBLE PRECISION;
 ALTER TABLE payments ADD COLUMN IF NOT EXISTS delivery_id TEXT REFERENCES deliveries(id) ON DELETE SET NULL;
@@ -478,6 +480,15 @@ def init_db(conn: PgConnection) -> None:
 
 def row_to_dict(row: dict | None) -> dict | None:
     return dict(row) if row is not None else None
+
+
+def discounted_price(price: float, discount_pct: int | None) -> float:
+    """The price after a vendor-set listing discount (0 when there is none).
+    Discounts are set directly on the product by its vendor — see
+    ProductIn.discount_pct — there is no customer-facing promo code."""
+    if not discount_pct:
+        return round(price, 2)
+    return round(price * (1 - discount_pct / 100), 2)
 
 
 def find_nearest_available_driver(conn: PgConnection, pickup_lat: float | None, pickup_lng: float | None) -> str | None:
@@ -822,9 +833,6 @@ def seed(conn: PgConnection) -> None:
         conn.execute(
             """INSERT INTO notifications (id, user_id, title, message, is_read, created_at)
                VALUES (?,?,?,?,?,?)""", n + (now,))
-
-    promo = [("SAVE10", 10), ("SAVE15", 15)]
-    conn.executemany("INSERT INTO promo_codes (code, discount_pct) VALUES (?,?)", promo)
 
     conn.execute("INSERT INTO app_settings (key, value) VALUES ('seed_version', '2')")
     conn.commit()

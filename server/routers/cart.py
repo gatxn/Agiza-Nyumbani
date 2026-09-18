@@ -4,7 +4,7 @@ import json
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from ..db import PgConnection
+from ..db import PgConnection, discounted_price
 from ..schemas import CartAddIn, CartUpdateIn
 from ..security import get_current_user, get_db
 
@@ -12,7 +12,7 @@ router = APIRouter(prefix="/api/cart", tags=["cart"])
 
 
 def cart_items(conn: PgConnection, user_id: str, approved_only: bool = True) -> list[dict]:
-    sql = """SELECT ci.product_id AS product_id, ci.quantity, p.name, p.price,
+    sql = """SELECT ci.product_id AS product_id, ci.quantity, p.name, p.price, p.discount_pct,
                     p.type, p.stock_quantity, p.images, p.vendor_id, p.vendor_name,
                     p.category_name, p.status
              FROM cart_items ci JOIN products p ON p.id = ci.product_id
@@ -32,7 +32,11 @@ def cart_items(conn: PgConnection, user_id: str, approved_only: bool = True) -> 
             item["images"] = json.loads(item["images"] or "[]")
         except (ValueError, TypeError):
             item["images"] = []
-        item["line_total"] = round(item["price"] * item["quantity"], 2)
+        # `price` stays the vendor's listed price (for strikethrough display);
+        # the vendor-set listing discount (not a customer-typed promo code)
+        # is what actually gets charged.
+        item["unit_price"] = discounted_price(item["price"], item.get("discount_pct"))
+        item["line_total"] = round(item["unit_price"] * item["quantity"], 2)
         items.append(item)
     return items
 
