@@ -465,10 +465,10 @@ function renderVendorBookingsTab(bookings) {
                 <td style="text-align: right;">
                   <div class="flex justify-end gap-1">
                     ${b.status === 'pending' ? `
-                      <button class="btn btn-success btn-sm" onclick="window.marketplaceVendorBookingAction('${b.id}', 'confirmed')">${t('vendor.accept')}</button>
-                      <button class="btn btn-danger btn-sm" onclick="window.marketplaceVendorDeclineBooking('${b.id}')">${t('vendor.decline')}</button>
+                      <button class="btn btn-success btn-sm" onclick="window.marketplaceVendorBookingAction('${b.id}', 'confirmed')">${t('common.accept')}</button>
+                      <button class="btn btn-danger btn-sm" onclick="window.marketplaceVendorDeclineBooking('${b.id}')">${t('common.decline')}</button>
                     ` : `
-                      <button class="btn btn-secondary btn-sm" onclick="window.marketplaceVendorRescheduleBooking('${b.id}')">${t('vendor.reschedule')}</button>
+                      <button class="btn btn-secondary btn-sm" onclick="window.marketplaceVendorRescheduleBooking('${b.id}')">${t('common.reschedule')}</button>
                     `}
                   </div>
                 </td>
