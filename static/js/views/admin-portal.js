@@ -575,12 +575,12 @@ function renderAdminUsersTab(users) {
                   <td style="font-size: var(--text-xs); color: var(--text-muted);">${escapeHtml(u.vendor_status || '')}</td>
                   <td>
                     <span class="badge ${u.is_active ? 'badge-success' : 'badge-danger'}">
-                      ${u.is_active ? t('admin.active') : t('admin.suspended')}
+                      ${u.is_active ? t('common.active') : t('common.suspended')}
                     </span>
                   </td>
                   <td style="text-align: right;">
                     <button class="btn btn-secondary btn-sm" onclick="window.marketplaceToggleUserActive('${u.id}')">
-                      ${u.is_active ? t('admin.suspendUser') : t('admin.activate')}
+                      ${u.is_active ? t('admin.suspendUser') : t('common.activate')}
                     </button>
                   </td>
                 </tr>
@@ -598,7 +598,7 @@ function renderAdminCategoriesTab(categories) {
     <div class="card">
       <div class="card-header">
         <h3 class="card-title" style="font-size: var(--text-base);">${t('admin.platformCategories')}</h3>
-        <button class="btn btn-primary btn-sm" id="btn-admin-add-category">+ ${t('admin.newCategory')}</button>
+        <button class="btn btn-primary btn-sm" id="btn-admin-add-category">+ ${t('common.newCategory')}</button>
       </div>
 
       <div class="table-responsive">
