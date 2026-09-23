@@ -459,9 +459,9 @@ async function loadCheckoutReview(container) {
             🎉 ${t('cart.youSaved', { amount: formatMoney(totals.discount_amount) })}
           </div>
         ` : ''}
-        <div class="summary-row"><span>${t('cart.taxes')}:</span><span>${formatMoney(totals.tax_amount)}</span></div>
+        <div class="summary-row"><span>${t('cart.taxes')}</span><span>${formatMoney(totals.tax_amount)}</span></div>
         <div class="summary-row"><span>${t('common.shipping')}:</span><span>${formatMoney(totals.shipping_fee)}</span></div>
-        <div class="summary-row total-row"><span>${t('cart.totalAuthorized')}:</span><span style="color:var(--primary);">${formatMoney(totals.total_amount)}</span></div>
+        <div class="summary-row total-row"><span>${t('cart.totalAuthorized')}</span><span style="color:var(--primary);">${formatMoney(totals.total_amount)}</span></div>
       </div>
 
       ${summary.by_vendor && Object.keys(summary.by_vendor).length > 1 ? `
@@ -695,9 +695,9 @@ function renderReceiptOrder(order) {
               🎉 ${t('cart.youSaved', { amount: formatMoney(order.discount_amount) })}
             </div>
           ` : ''}
-          <div class="summary-row"><span>${t('cart.taxes')}:</span><span>${formatMoney(order.tax_amount)}</span></div>
+          <div class="summary-row"><span>${t('cart.taxes')}</span><span>${formatMoney(order.tax_amount)}</span></div>
           <div class="summary-row"><span>${t('common.shipping')}:</span><span>${formatMoney(order.shipping_fee)}</span></div>
-          <div class="summary-row total-row"><span>${t('cart.totalPaid')}:</span><span style="color:var(--primary);">${formatMoney(order.total_amount)}</span></div>
+          <div class="summary-row total-row"><span>${t('cart.totalPaid')}</span><span style="color:var(--primary);">${formatMoney(order.total_amount)}</span></div>
         </div>
       </div>
     </div>
