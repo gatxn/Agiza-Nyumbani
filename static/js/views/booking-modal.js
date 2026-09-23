@@ -130,7 +130,7 @@ function renderBookingWizard(container) {
               <div class="card" style="background: var(--bg-subtle); padding: var(--space-4); margin-top: var(--space-4);">
                 <div class="flex justify-between items-center" style="font-size: var(--text-xs); margin-bottom: 6px;">
                   <span style="color: var(--text-muted);">${t('booking.duration')}</span>
-                  <strong style="color: var(--text-main);">${t('booking.minuteAppointment', { count: service.duration_minutes || 60 })}</strong>
+                  <strong style="color: var(--text-main);">${t('product.minuteAppointment', { count: service.duration_minutes || 60 })}</strong>
                 </div>
                 <div class="flex justify-between items-center" style="font-size: var(--text-xs); margin-bottom: 6px;">
                   <span style="color: var(--text-muted);">${t('booking.selectedSlot')}</span>
