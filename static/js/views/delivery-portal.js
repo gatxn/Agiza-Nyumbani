@@ -25,6 +25,45 @@ let activeDriverTab = 'available'; // 'available' | 'active' | 'history' | 'sett
 let driverData = { profile: null, available: [], deliveries: [], stats: null };
 let driverDataLoaded = false;
 let driverContainer = null;
+let driverLocationPingTimer = null;
+
+// Keeps current_lat/current_lng fresh while the driver is online, so the
+// nearest-driver matcher (server-side, at checkout) has an up-to-date
+// position — same idea as the plan's "ping every 30-60s while online", just
+// implemented as a recursive setTimeout (not setInterval) so a slow location
+// fetch never causes overlapping ticks. Self-terminates once the portal is
+// no longer on screen (container detached) or the driver goes offline,
+// mirroring the same cleanup pattern landing.js uses for its hero slideshow.
+function ensureDriverLocationPing(container, isOnline) {
+  if (!isOnline) {
+    if (driverLocationPingTimer) {
+      clearTimeout(driverLocationPingTimer);
+      driverLocationPingTimer = null;
+    }
+    return;
+  }
+  if (driverLocationPingTimer) return; // already running
+
+  const scheduleNext = () => {
+    const delay = 30000 + Math.random() * 30000; // 30-60s, staggered
+    driverLocationPingTimer = setTimeout(async () => {
+      if (!container.isConnected || !driverData.profile?.is_online) {
+        driverLocationPingTimer = null;
+        return;
+      }
+      try {
+        const coords = await getCurrentPosition();
+        await api.delivery.updateProfile({ current_lat: coords.lat, current_lng: coords.lng });
+      } catch (err) {
+        // Best-effort background ping — a momentary GPS/permission blip
+        // shouldn't interrupt the driver with a toast. The online toggle
+        // and the manual "Update Location" button already surface errors.
+      }
+      scheduleNext();
+    }, delay);
+  };
+  scheduleNext();
+}
 
 // Router hook: apply a tab from the URL (e.g. /driver?tab=history).
 window.marketplaceSetDriverTab = (tab) => {
@@ -88,6 +127,7 @@ function renderDeliveryPortalBody(container, user) {
   const activeDelivery = allDeliveries.find(d => ACTIVE_STATUSES.includes(d.status)) || null;
   const pastDeliveries = allDeliveries.filter(d => !ACTIVE_STATUSES.includes(d.status));
   const isOnline = !!profile.is_online;
+  ensureDriverLocationPing(container, isOnline);
 
   container.innerHTML = `
     <div class="dashboard-layout">
