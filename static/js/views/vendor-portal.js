@@ -1145,7 +1145,7 @@ function renderListingServiceSection(product) {
     <div id="list-service-section">
       <div class="form-group">
         <label class="form-label">${t('vendor.durationMinutes')}</label>
-        <input type="number" class="form-input" id="list-duration" value="${product?.duration_minutes ?? 60}" min="15" step="15">
+        <input type="number" class="form-input" id="list-duration" value="${product?.duration_minutes || 60}" min="15" step="15">
       </div>
       <div class="form-group">
         <label class="form-label">${t('vendor.availabilityDays')}</label>
