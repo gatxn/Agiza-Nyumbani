@@ -76,6 +76,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   renderAppStructure();
   renderHeader();
+  renderFooter();
 
   // Subscribe to state changes
   store.subscribe('activeView', () => {
@@ -104,6 +105,7 @@ document.addEventListener('DOMContentLoaded', () => {
   store.subscribe('language', (lang) => {
     applyDocumentLanguage(lang);
     renderHeader();
+    renderFooter();
     renderActiveView();
   });
 
@@ -200,27 +202,7 @@ function renderAppStructure() {
     <main class="container" id="main-view-container" style="flex: 1;"></main>
 
     <!-- Global Footer -->
-    <footer style="background: var(--bg-surface); border-top: 1px solid var(--border-color); padding: var(--space-8) var(--space-6); margin-top: auto;">
-      <div class="container flex justify-between items-center flex-wrap gap-4" style="font-size: var(--text-xs); color: var(--text-muted);">
-        <div class="flex items-center gap-3">
-          <div style="width: 28px; height: 28px; border-radius: var(--radius-md); overflow: hidden; flex-shrink: 0;">
-            <img src="/images/954411346116475737.jpg" alt="Agiza Nyumbani logo" style="width: 100%; height: 100%; object-fit: cover;">
-          </div>
-          <div>
-            <strong>Agiza Nyumbani</strong> • ${t('footer.tagline')}
-          </div>
-        </div>
-        <div class="flex gap-6">
-          <a href="#" onclick="event.preventDefault(); window.marketplaceNavigateHome();">${t('common.home')}</a>
-          <a href="#" onclick="event.preventDefault(); window.marketplaceNavigate('/products');">${t('footer.marketplaceCatalog')}</a>
-          <a href="#" onclick="event.preventDefault(); openAuthModal('login');">${t('common.signIn')}</a>
-          <a href="#" onclick="event.preventDefault(); openAuthModal('signup');">${t('common.signUp')}</a>
-        </div>
-        <div>
-          ${t('footer.copyright')}
-        </div>
-      </div>
-    </footer>
+    <footer id="site-footer" style="background: var(--bg-surface); border-top: 1px solid var(--border-color); padding: var(--space-8) var(--space-6); margin-top: auto;"></footer>
 
     <!-- Toast Notification Container -->
     <div class="toast-container" id="toast-container"></div>
@@ -353,6 +335,36 @@ function renderHeader() {
   `;
 
   attachHeaderEvents();
+}
+
+// Unlike the rest of the header/view content, the footer doesn't depend on
+// activeView/currentUser/cart/theme — only on language — so it's only
+// re-rendered from the language subscriber, not every store change.
+function renderFooter() {
+  const footer = document.getElementById('site-footer');
+  if (!footer) return;
+
+  footer.innerHTML = `
+    <div class="container flex justify-between items-center flex-wrap gap-4" style="font-size: var(--text-xs); color: var(--text-muted);">
+      <div class="flex items-center gap-3">
+        <div style="width: 28px; height: 28px; border-radius: var(--radius-md); overflow: hidden; flex-shrink: 0;">
+          <img src="/images/954411346116475737.jpg" alt="Agiza Nyumbani logo" style="width: 100%; height: 100%; object-fit: cover;">
+        </div>
+        <div>
+          <strong>Agiza Nyumbani</strong> • ${t('footer.tagline')}
+        </div>
+      </div>
+      <div class="flex gap-6">
+        <a href="#" onclick="event.preventDefault(); window.marketplaceNavigateHome();">${t('common.home')}</a>
+        <a href="#" onclick="event.preventDefault(); window.marketplaceNavigate('/products');">${t('footer.marketplaceCatalog')}</a>
+        <a href="#" onclick="event.preventDefault(); openAuthModal('login');">${t('common.signIn')}</a>
+        <a href="#" onclick="event.preventDefault(); openAuthModal('signup');">${t('common.signUp')}</a>
+      </div>
+      <div>
+        ${t('footer.copyright')}
+      </div>
+    </div>
+  `;
 }
 
 function attachHeaderEvents() {
