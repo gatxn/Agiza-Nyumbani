@@ -1,0 +1,110 @@
+# DigitalOcean App Platform spec — deploy via `doctl apps create --spec
+# .do/app.yaml`, or paste this into the App Platform console's "App Spec"
+# editor (your app -> Settings -> App Spec -> Edit).
+#
+# Single app, two components: the "agiza-nyumbani" service (this repo's
+# Dockerfile) and a "frontend" static site (index.html / static/, no build
+# step). `ingress` routes /api and /images to the backend and everything
+# else to the static site. The database stays external on Supabase — only
+# DATABASE_URL changes if you ever move hosts again.
+#
+# Secrets (DATABASE_URL, COOKIE_SECRET, RESEND_API_KEY) are declared below
+# with no `value`, so nothing sensitive is ever committed here. Fill each in
+# via the App Platform console after applying this spec (Settings -> App
+# Spec, or the service's Environment Variables screen) — DigitalOcean stores
+# them encrypted (shown as `EV[1:...]` once set, never plaintext).
+
+name: agiza-nyumbani
+region: fra
+
+domains:
+  - domain: agizanyumbani.com
+    type: PRIMARY
+    zone: agizanyumbani.com
+
+services:
+  - name: agiza-nyumbani
+    github:
+      repo: gatxn/Agiza-Nyumbani
+      branch: main
+      deploy_on_push: true
+    dockerfile_path: /Dockerfile
+    source_dir: /
+    http_port: 5500
+    instance_size_slug: apps-s-1vcpu-0.5gb
+    instance_count: 1
+    health_check:
+      http_path: /api/config
+      port: 5500
+      initial_delay_seconds: 5
+      period_seconds: 10
+      timeout_seconds: 5
+      failure_threshold: 3
+    envs:
+      - key: HOST
+        value: "0.0.0.0"
+        scope: RUN_AND_BUILD_TIME
+      - key: RESEND_FROM_EMAIL
+        value: "Agiza Nyumbani <noreply@agizanyumbani.com>"
+        scope: RUN_AND_BUILD_TIME
+      - key: COOKIE_SECURE
+        value: "1"
+        scope: RUN_AND_BUILD_TIME
+      - key: CORS_ORIGINS
+        value: "https://agizanyumbani.com,https://www.agizanyumbani.com"
+        scope: RUN_AND_BUILD_TIME
+      - key: DB_POOL_MIN_SIZE
+        value: "2"
+        scope: RUN_AND_BUILD_TIME
+      - key: DB_POOL_MAX_SIZE
+        value: "10"
+        scope: RUN_AND_BUILD_TIME
+      - key: DATABASE_URL
+        type: SECRET
+        scope: RUN_AND_BUILD_TIME
+      - key: COOKIE_SECRET
+        type: SECRET
+        scope: RUN_AND_BUILD_TIME
+      - key: RESEND_API_KEY
+        type: SECRET
+        scope: RUN_AND_BUILD_TIME
+
+static_sites:
+  - name: frontend
+    github:
+      repo: gatxn/Agiza-Nyumbani
+      branch: main
+      deploy_on_push: true
+    source_dir: /
+    output_dir: /
+    index_document: index.html
+    # Client-side routes (e.g. /vendor, /account) must still get index.html
+    # so the SPA's own router can take over — same as an SPA fallback rule.
+    catchall_document: index.html
+
+ingress:
+  rules:
+    - match:
+        path:
+          prefix: /api
+      component:
+        name: agiza-nyumbani
+        preserve_path_prefix: true
+    - match:
+        path:
+          prefix: /images
+      component:
+        name: agiza-nyumbani
+        preserve_path_prefix: true
+    - match:
+        path:
+          prefix: /
+      component:
+        name: frontend
+
+alerts:
+  - rule: DEPLOYMENT_FAILED
+  - rule: DOMAIN_FAILED
+
+features:
+  - buildpack-stack=ubuntu-22

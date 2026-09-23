@@ -41,6 +41,8 @@ Sign in through the **unified Sign In form** (email/username + password, or *Con
 | Customer (Elena Vance) | `elena@example.com` | `Elena@Agiza2026` |
 | Approved Vendor (Apex Tech) | `contact@apextech.com` | `Apex@Agiza2026` |
 | Pending Vendor (Zenith Spa) | `hello@zenithwellness.com` | `Zenith@Agiza2026` |
+| Approved Driver (Dave) | `dave.driver.test@example.com` | `DriverPass123` |
+| Pending Driver (Grace) | `grace.rider.310903@example.com` | `RiderPass123` |
 | Administrator (Gatxn) | `Admin/Gatxn` | `Admin@123` |
 
 Once signed in, a normal `USER` account can switch between **Customer** and **Vendor** modes from the User Hub.
@@ -71,40 +73,44 @@ Once signed in, a normal `USER` account can switch between **Customer** and **Ve
 
 ### Deploying for production / at scale
 
-See [Dockerfile](Dockerfile), [render.yaml](render.yaml), [netlify.toml](netlify.toml),
-and [_redirects](_redirects) — the backend runs as a container (any host that
-runs containers works; a ready-made Render Blueprint is included) with
-`DATABASE_URL` pointing at a managed Postgres, and the static frontend (on
-Netlify) proxies `/api/*` and `/images/*` to it so the browser only ever sees
-one origin. Because the database is no longer a local SQLite file, the backend
-container can safely run as multiple replicas behind a load balancer —
-Render's **Scaling** tab on the service (or your host's equivalent) is the
-actual scaling knob.
+See [Dockerfile](Dockerfile) and [.do/app.yaml](.do/app.yaml) — the live
+deployment is a single DigitalOcean App Platform app with two components: the
+backend runs as a container built from the Dockerfile (any host that runs
+containers works — the app spec is just the DigitalOcean-specific version of
+that), and the static frontend is a Static Site component in the same app.
+`ingress` rules in the app spec route `/api/*` and `/images/*` to the backend
+and everything else to the static site, so the browser only ever sees one
+origin (`agizanyumbani.com`). Because the database is no longer a local
+SQLite file, the backend container can safely run as multiple replicas behind
+a load balancer — the app's **instance_count** in `.do/app.yaml` (or your
+host's equivalent) is the actual scaling knob.
 
 ---
 
 ## ☁️ Live Deployment & Infrastructure
 
-This project is deployed across four platforms. **All are currently on free
-tiers — nothing is being paid for today** — but each free tier has a
-real-world catch worth knowing about before this handles real traffic.
+This project runs on a single custom domain, **`https://agizanyumbani.com`**,
+backed by DigitalOcean App Platform for both the frontend and backend (no
+more split between separate hosts). Deploy config lives in
+[.do/app.yaml](.do/app.yaml).
 
-| Platform | Role | URL | Cost today | What triggers a paid upgrade |
-| --- | --- | --- | --- | --- |
-| **Netlify** | Static frontend (this repo's `index.html` / `static/`) + proxies `/api/*` and `/images/*` to the backend | `https://agizanyumbani.netlify.app` | Free | Only at real scale (high traffic / team features) — Pro tier from ~$19/mo |
-| **Render** | Backend API (`agiza-nyumbani-api`, Frankfurt region) — runs the Docker container from this repo | `https://agiza-nyumbani-api.onrender.com` | Free | Free instance **sleeps after 15 min idle** (next request waits ~30-60s to wake it) and is capped at 512MB RAM / shared CPU. For always-on with no cold starts: **Starter plan, $7/mo** |
+| Platform | Role | Cost today | What triggers a paid upgrade |
+| --- | --- | --- | --- |
+| **DigitalOcean App Platform** | One app (`agiza-nyumbani`, Frankfurt/FRA1) with two components: the `frontend` Static Site (this repo's `index.html` / `static/`, free) and the `agiza-nyumbani` Web Service (runs this repo's Dockerfile). `ingress` rules route `/api/*` and `/images/*` to the backend, everything else to the static site. | **~$5/month** (Basic instance, `apps-s-1vcpu-0.5gb`) — this is the one platform actually being paid for | Only if you need more CPU/RAM/instances than the current 512MB/1 instance — resizeable anytime from the app's Settings |
 | **Supabase** | PostgreSQL database (`eu-west-1` / Ireland) | Managed via [supabase.com](https://supabase.com) dashboard, not a browser URL | Free | Free project **pauses after 7 days with zero activity** (needs a manual "resume" click in the dashboard) and is capped at 500MB storage / limited compute. For no pausing + real capacity + daily backups: **Pro plan, from $25/mo** |
-| **Resend** | Sends the registration OTP verification emails | Managed via [resend.com](https://resend.com) dashboard | Free | Capped at 3,000 emails/month, 100/day — plenty until real volume. Paid tiers scale from there |
-| **GitHub** | Source code (`gatxn/Agiza-Nyumbani`) — Netlify and Render both auto-deploy from pushes to `main` | `https://github.com/gatxn/Agiza-Nyumbani` | Free | Not a concern at this project's scale |
+| **Resend** | Sends registration OTP emails, from a **verified sending domain** (`agizanyumbani.com`) — real delivery to any recipient, not just the account owner's own inbox | Managed via [resend.com](https://resend.com) dashboard | Free | Capped at 3,000 emails/month, 100/day — plenty until real volume. Paid tiers scale from there |
+| **Namecheap** | Domain registrar for `agizanyumbani.com` — DNS is delegated to DigitalOcean's nameservers, so all DNS records (including Resend's DKIM/SPF/DMARC) are managed in DigitalOcean's Networking → Domains panel, not here | ~$11/year (paid once at registration) | Only at renewal, annually |
+| **GitHub** | Source code (`gatxn/Agiza-Nyumbani`) — DigitalOcean auto-deploys both components on every push to `main` | Free | Not a concern at this project's scale |
+| **Google Cloud Console** | "Continue with Google" sign-in (OAuth 2.0 client ID) — optional, see [Google Sign-In](#-google-sign-in-optional) below | Free | Not a paid product — no upgrade path relevant here |
+| *(no payment gateway yet)* | Checkout currently runs in built-in **sandbox mode** (`server/payments.py`) — every order is recorded in the payments ledger, but no real card/mobile-money charge is ever made | N/A | Wiring up a real provider (e.g. Flutterwave, Paystack) is a future step, not a cost today |
 
-**Realistic minimum to remove both free-tier gotchas (sleeping + pausing) and
-be genuinely production-ready: ~$32/month** (Render Starter $7 + Supabase Pro
-$25). Not required to keep the site working today — only relevant once this
-needs to reliably serve real visitors without a wake-up delay.
+The only remaining free-tier gotcha is Supabase's 7-day inactivity pause —
+not a practical concern once the site has real ongoing traffic, since that
+alone keeps the database from ever going idle.
 
 **Where secrets live** (never in this repo — set directly in each platform's
 dashboard):
-- Render → `agiza-nyumbani-api` → **Environment** tab: `DATABASE_URL`, `COOKIE_SECRET`, `RESEND_API_KEY`
+- DigitalOcean → `agiza-nyumbani` app → **Settings → App Spec**: `DATABASE_URL`, `COOKIE_SECRET`, `RESEND_API_KEY` (stored encrypted, `.do/app.yaml` only ever contains empty placeholders for these — see the comments in that file)
 - Supabase → **Project Settings** → **Database**: the database password itself (rotate it here if it's ever exposed)
 - Resend → **API Keys**: rotate/revoke the key there if it's ever exposed
 
