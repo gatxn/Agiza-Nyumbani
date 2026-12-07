@@ -1,6 +1,23 @@
-# Agiza Nyumbani - Multi-Vendor Marketplace Frontend
+# Agiza Nyumbani - Multi-Vendor Marketplace
 
-A modern, responsive, and high-performance frontend for the **Multi-Vendor Marketplace Platform**, built with Vanilla CSS & Modern ES6 JavaScript.
+A Tanzanian multi-vendor marketplace for goods and bookable services, with
+mobile-money payments, vendor and driver portals and an admin console. The
+backend is Python (FastAPI) on PostgreSQL; the frontend is a vanilla
+JavaScript single-page app. English and Kiswahili.
+
+The system is built the **component-based** way: published components
+(FastAPI, Pydantic, psycopg, cryptography, PyJWT, …) and hosted services
+(Supabase, Resend, Google sign-in, AzamPay) are integrated through small
+original adapter components rather than written from scratch.
+
+| Document | What it covers |
+|---|---|
+| [Technical report (PDF)](docs/Agiza-Nyumbani-Technical-Report.pdf) | Architecture, component selection, integration, testing, challenges |
+| [docs/components.md](docs/components.md) | Every reused component: source, version, licence, API docs, why it was chosen |
+| [docs/diagrams/](docs/diagrams/) | UML component diagram and payment sequence diagram |
+| [docs/testing.md](docs/testing.md) | Test suites, integration test cases and recorded results |
+| [docs/demo-script.md](docs/demo-script.md) | A 15-minute walkthrough naming each component as it is used |
+| [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) | Licences of all reused components |
 
 ---
 
@@ -13,11 +30,11 @@ A modern, responsive, and high-performance frontend for the **Multi-Vendor Marke
 - **Product Details & Interactive Magnifier**: High-res multi-image gallery with thumbnail switcher and hover zoom lens, full specifications table, and verified vendor profile.
 - **Customer Reviews & Distribution**: 5-star rating progress bars and verified review submission form.
 - **Interactive Service Booking Wizard**: Multi-step calendar, available time slot selector, special notes input, and instant confirmation reference.
-- **Slide-Over Cart & Multi-Step Checkout**: Quantity stepper, coupon codes (`SAVE10`, `SAVE15`), address form, payment method selector (Card, Wallet, COD), and printable tax invoice receipt modal.
+- **Slide-Over Cart & Multi-Step Checkout**: Quantity stepper, address form with an optional "use my current location" drop-off point, payment by **mobile money** (M-Pesa, Mixx by Yas / Tigo Pesa, Airtel Money, HaloPesa, AzamPesa through AzamPay) or **cash on delivery**, and a printable tax invoice. One checkout with several vendors is one payment, split into one order per vendor.
 - **Customer Portal**: Profile editor, live order tracking timeline (`Placed` → `Processing` → `Shipped` → `Delivered`), appointment manager, and order cancellation.
 
 ### 🏪 2. Vendor Portal
-- **KPI Performance Bar**: Gross Revenue ($), Total Orders, Scheduled Bookings, and Low Stock alerts.
+- **KPI Performance Bar**: Gross Revenue (TZS), Total Orders, Scheduled Bookings, and Low Stock alerts.
 - **Catalog & Inventory Manager**: Create, edit, and delete physical products and bookable services with image URLs, fixed/hourly pricing, stock levels, and service durations.
 - **CSV Bulk Import & Export**: One-click catalog export to CSV and bulk import from CSV with live parser.
 - **Service Appointments Manager**: Calendar & table view with **Accept**, **Decline with Reason**, and **Reschedule** actions.
@@ -30,20 +47,22 @@ A modern, responsive, and high-performance frontend for the **Multi-Vendor Marke
 - **User Account Management**: Search users, toggle Active/Suspended status, and view verification state.
 - **Category Taxonomy Manager**: Add and manage platform categories and subcategories.
 
+### 🛵 4. Delivery Driver Portal
+- **Driver registration with admin approval**, online/offline toggle and live location.
+- **Automatic dispatch**: each confirmed order is assigned to the nearest online driver; if none is online, the delivery waits in an open pool that drivers can claim.
+- **Delivery status flow**: picked up → in transit → delivered (or failed with a reason). Cash-on-delivery orders become paid when delivered.
+
 ---
 
 ## 🔑 Authentication & Demo Accounts
 
 Sign in through the **unified Sign In form** (email/username + password, or *Continue with Google*). Account type is determined securely by the trusted user store — there is no role selector.
 
-| Role | Email / Username | Password |
-| ---- | ---------------- | -------- |
-| Customer (Elena Vance) | `elena@example.com` | `Elena@Agiza2026` |
-| Approved Vendor (Apex Tech) | `contact@apextech.com` | `Apex@Agiza2026` |
-| Pending Vendor (Zenith Spa) | `hello@zenithwellness.com` | `Zenith@Agiza2026` |
-| Approved Driver (Dave) | `dave.driver.test@example.com` | `DriverPass123` |
-| Pending Driver (Grace) | `grace.rider.310903@example.com` | `RiderPass123` |
-| Administrator (Gatxn) | `Admin/Gatxn` | `Admin@123` |
+A fresh database is seeded with four demo accounts (a customer, an approved
+vendor, a pending vendor and an administrator). Their usernames and
+passwords are in `seed()` in [server/db.py](server/db.py). Because that file is
+public, **change those passwords or delete those accounts on any deployment
+that real people can reach.**
 
 Once signed in, a normal `USER` account can switch between **Customer** and **Vendor** modes from the User Hub.
 
@@ -51,9 +70,10 @@ Once signed in, a normal `USER` account can switch between **Customer** and **Ve
 
 ## 🚀 Running Locally
 
-1. Install Python dependencies:
+1. Install Python dependencies (exact versions are pinned):
    ```bash
-   pip install -r requirements.txt
+   pip install -r requirements.txt        # to run the app
+   pip install -r requirements-dev.txt    # also needed to run the tests
    ```
 2. Get a PostgreSQL database (required — SQLite was migrated away from so the
    app can run as multiple scaled-out backend replicas). Any managed Postgres
@@ -67,7 +87,20 @@ Once signed in, a normal `USER` account can switch between **Customer** and **Ve
    python -m server.main
    ```
    The first boot creates and seeds the schema automatically.
-5. Open your browser at **`http://127.0.0.1:5500/index.html`** (API docs at `http://127.0.0.1:5500/api/docs`).
+5. Open your browser at **`http://127.0.0.1:5500/index.html`** (API docs at `http://127.0.0.1:5500/api/docs`,
+   component health at `http://127.0.0.1:5500/api/health`).
+
+### Running the tests
+
+| Command | Needs | What it checks |
+| --- | --- | --- |
+| `python tests/test_component_contracts.py` | nothing (no database, no network) | Each original component's interface and how failures of the reused components surface (Resend, Google/PyJWT, psycopg outage, Pydantic validation) |
+| `python tests/test_azampay_unit.py` | nothing | AzamPay adapter: phone numbers, amounts, token handling, RSA signature checks |
+| `python tests/test_azampay_flow.py` | `DATABASE_URL` | Full payment lifecycle through the real app, in a private schema it creates and drops |
+| `python tests/test_integration.py` | `DATABASE_URL` | Sign-up with emailed code, catalog, cart, checkout, bookings, vendor/admin rules, in a private schema it creates and drops |
+
+The two database suites never touch the application's own tables. See
+[docs/testing.md](docs/testing.md) for the test cases and recorded results.
 
 > Note: `run.py` is a static-file-only server (no backend API). Use `python -m server.main` for the complete marketplace.
 
@@ -87,12 +120,17 @@ host's equivalent) is the actual scaling knob.
 
 ---
 
-## ☁️ Live Deployment & Infrastructure
+## ☁️ Deployment & Infrastructure
 
-This project runs on a single custom domain, **`https://agizanyumbani.com`**,
-backed by DigitalOcean App Platform for both the frontend and backend (no
-more split between separate hosts). Deploy config lives in
-[.do/app.yaml](.do/app.yaml).
+> **Status (December 2026):** the DigitalOcean app was **archived on
+> 2026-11-22** to stop billing, so `https://agizanyumbani.com` is offline. Its
+> configuration is preserved and can be restored in one click; see
+> [docs/digitalocean-archive-2026-11-22.md](docs/digitalocean-archive-2026-11-22.md).
+> The table below describes the setup when it is live.
+
+The project is designed to run on a single custom domain,
+**`https://agizanyumbani.com`**, backed by DigitalOcean App Platform for both
+the frontend and backend. Deploy config lives in [.do/app.yaml](.do/app.yaml).
 
 | Platform | Role | Cost today | What triggers a paid upgrade |
 | --- | --- | --- | --- |
@@ -102,7 +140,7 @@ more split between separate hosts). Deploy config lives in
 | **Namecheap** | Domain registrar for `agizanyumbani.com` — DNS is delegated to DigitalOcean's nameservers, so all DNS records (including Resend's DKIM/SPF/DMARC) are managed in DigitalOcean's Networking → Domains panel, not here | ~$11/year (paid once at registration) | Only at renewal, annually |
 | **GitHub** | Source code (`gatxn/Agiza-Nyumbani`) — DigitalOcean auto-deploys both components on every push to `main` | Free | Not a concern at this project's scale |
 | **Google Cloud Console** | "Continue with Google" sign-in (OAuth 2.0 client ID) — optional, see [Google Sign-In](#-google-sign-in-optional) below | Free | Not a paid product — no upgrade path relevant here |
-| *(no payment gateway yet)* | Checkout currently runs in built-in **sandbox mode** (`server/payments.py`) — every order is recorded in the payments ledger, but no real card/mobile-money charge is ever made | N/A | Wiring up a real provider (e.g. Flutterwave, Paystack) is a future step, not a cost today |
+| **AzamPay** | Real mobile-money payments (M-Pesa, Mixx by Yas / Tigo Pesa, Airtel Money, HaloPesa, AzamPesa) — see [Payments (AzamPay)](#-payments-azampay) below. `PAYMENT_PROVIDER=sandbox` is a local-development fake that marks every order paid with no real charge and must never be used on the live site | Per-transaction fees set by AzamPay's contract (ask them for the current schedule) | Needs AzamPay production credentials after KYC approval |
 
 The only remaining free-tier gotcha is Supabase's 7-day inactivity pause —
 not a practical concern once the site has real ongoing traffic, since that
@@ -110,9 +148,70 @@ alone keeps the database from ever going idle.
 
 **Where secrets live** (never in this repo — set directly in each platform's
 dashboard):
-- DigitalOcean → `agiza-nyumbani` app → **Settings → App Spec**: `DATABASE_URL`, `COOKIE_SECRET`, `RESEND_API_KEY` (stored encrypted, `.do/app.yaml` only ever contains empty placeholders for these — see the comments in that file)
+- DigitalOcean → `agiza-nyumbani` app → **Settings → App Spec**: `DATABASE_URL`, `COOKIE_SECRET`, `RESEND_API_KEY`, `AZAMPAY_APP_NAME`, `AZAMPAY_CLIENT_ID`, `AZAMPAY_CLIENT_SECRET`, `AZAMPAY_API_KEY`, `AZAMPAY_CALLBACK_PASSWORD` (stored encrypted, `.do/app.yaml` only ever contains empty placeholders for these — see the comments in that file)
 - Supabase → **Project Settings** → **Database**: the database password itself (rotate it here if it's ever exposed)
 - Resend → **API Keys**: rotate/revoke the key there if it's ever exposed
+
+---
+
+## 💳 Payments (AzamPay)
+
+Online payment is **mobile money through AzamPay**; cash on delivery stays
+available (set `CASH_ON_DELIVERY_ENABLED=0` to remove it).
+
+**How a payment works** (`server/payments.py`, `server/payment_flow.py`,
+`server/routers/checkout.py`, `server/routers/payments.py`):
+
+1. The customer picks a network and enters the phone number to pay with. One
+   checkout, even with several vendors, is **one** payment.
+2. The orders are created *awaiting payment* (stock is reserved) and AzamPay
+   sends a payment prompt to the phone. Nothing is shown to vendors or drivers
+   yet.
+3. The customer approves on their phone. AzamPay then calls
+   `POST /api/payments/azampay/callback`. That callback is the **only** thing
+   that can mark an order paid. It is accepted only when its RSA signature
+   verifies against AzamPay's public key (or the optional callback password
+   matches), it matches a payment we created, and the amount is exactly what we
+   asked for. Duplicate callbacks change nothing.
+4. On success the vendor is notified and the delivery is created and
+   dispatched. If the payment is declined, cancelled, or not completed within
+   `PAYMENT_INTENT_TTL_MINUTES` (default 15), the orders are cancelled, the stock
+   goes back, and the items return to the customer's cart.
+5. If a payment arrives *after* its orders were cancelled, the money is recorded
+   and every admin gets a "Payment received for cancelled order" notification
+   so it can be refunded.
+
+Checkout fails closed: with `PAYMENT_PROVIDER=azampay` and missing credentials,
+online checkout returns "temporarily unavailable". It never falls back to the
+fake sandbox.
+
+**Environment variables** (see `.env.example`): `PAYMENT_PROVIDER=azampay`,
+`AZAMPAY_ENV` (`sandbox` or `production`), `AZAMPAY_APP_NAME`,
+`AZAMPAY_CLIENT_ID`, `AZAMPAY_CLIENT_SECRET`, optional `AZAMPAY_API_KEY`,
+`AZAMPAY_CALLBACK_PASSWORD`, `PUBLIC_BASE_URL`. The AzamPay hosts default from
+`AZAMPAY_ENV` and can be overridden with `AZAMPAY_AUTH_URL` /
+`AZAMPAY_CHECKOUT_URL`.
+
+**Go-live checklist**
+1. Test against AzamPay's sandbox first (`AZAMPAY_ENV=sandbox` with the sandbox credentials).
+2. Complete KYC with AzamPay. They issue the production credentials and the
+   production callback URL registration.
+3. Register `https://<your-domain>/api/payments/azampay/callback` with AzamPay.
+4. Confirm with AzamPay: the production auth/checkout URLs, which fields their
+   callback signs (the docs describe two formats; set
+   `AZAMPAY_ALLOW_SHORT_SIGNATURE=1` only if they confirm the short one),
+   whether an `X-API-Key` is required, fees, and settlement time.
+5. Put the production secrets in DigitalOcean (Settings -> App Spec / Environment
+   Variables) and set `AZAMPAY_ENV=production`.
+6. Make **one small real payment** (e.g. TZS 1,000) end to end and confirm the
+   order flips to paid, the vendor is notified, and the money reaches your
+   AzamPay account.
+
+**Tests:** `python tests/test_azampay_unit.py` (no database, no network) and
+`python tests/test_azampay_flow.py` (full payment lifecycle against the real
+app in a private throwaway database schema that it creates and drops itself).
+The AzamPay HTTP API itself is replaced by a fake in these tests, so a real
+sandbox payment is still the final check before going live.
 
 ---
 
@@ -132,7 +231,7 @@ Google Sign-In accounts skip this entirely — Google has already verified
 that email, so those are marked verified immediately. The four seeded demo
 accounts are also pre-verified.
 
-Without `RESEND_API_KEY` configured, the code is printed to the server log
+Without `RESEND_API_KEY` configured, the code is written to the server log
 instead of emailed — useful for local dev, but the deployed instance always
 has a real key set so real users actually receive their code.
 
@@ -141,10 +240,11 @@ has a real key set so real users actually receive their code.
 ## 🌐 Google Sign-In (Optional)
 
 "Continue with Google" is available on the Sign In page. It uses Google Identity
-Services (OAuth 2.0 / OpenID Connect). The returned Google ID token is verified
-cryptographically in `auth.js` (RS256 signature checked against Google's JWKS,
-plus audience/issuer/expiry/email-verified validation) before any account is
-created, linked, or signed in.
+Services (OAuth 2.0 / OpenID Connect). The browser only receives Google's ID
+token and posts it to `POST /api/auth/google`; the **server** verifies it in
+[server/routers/auth.py](server/routers/auth.py) with PyJWT (RS256 signature
+checked against Google's published keys, plus audience, issuer, expiry and
+email-verified) before any account is created, linked or signed in.
 
 To enable it:
 
@@ -173,10 +273,18 @@ To enable it:
 - New Google accounts store only: `google_id` (the unique Google account
   identifier), verified email, name, and profile picture. No Google passwords or
   OAuth tokens are stored.
-- If a Google email matches an existing email/password account, the account is
-  **not** merged silently. The user must prove ownership by entering the
-  existing account's password before the Google identity is linked.
-- Note: this project stores its user/session state in the browser (localStorage)
-  as part of its static SPA architecture. For a fully server-backed deployment,
-  forward the ID token to a backend endpoint and re-verify it there before
-  issuing server sessions.
+- If a Google email matches an existing account, the Google identity is linked
+  to that account and the user is signed in. This relies on Google having
+  verified the email address (tokens with `email_verified = false` are
+  refused).
+- Sessions are server-side: the server sets an HttpOnly session cookie; nothing
+  about the session is kept in browser storage.
+
+---
+
+## 📄 Licence
+
+The original code is released under the [MIT Licence](LICENSE). Reused
+components keep their own licences, listed in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The photographs in `images/`
+are not covered by the MIT licence.

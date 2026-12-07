@@ -1,0 +1,56 @@
+# AzamPay adapter unit tests (no database, no network)
+# Recorded: 2026-12-08 00:15 EAST
+# Python: Python 3.14.7 (fresh virtual environment, Windows 11)
+# Code: commit 0a8d0f4 plus the uncommitted working-tree changes of this release
+# Command: python tests/test_azampay_unit.py
+
+AzamPay token request failed: status=503 message=None
+[PASS] normalize_msisdn('0712 345 678') got '255712345678'
+[PASS] normalize_msisdn('+255 712 345 678') got '255712345678'
+[PASS] normalize_msisdn('255712345678') got '255712345678'
+[PASS] normalize_msisdn('712345678') got '255712345678'
+[PASS] normalize_msisdn('0621-234-567') got '255621234567'
+[PASS] normalize_msisdn('(0754) 111 222') got '255754111222'
+[PASS] normalize_msisdn('0112345678') got None
+[PASS] normalize_msisdn('12345') got None
+[PASS] normalize_msisdn('') got None
+[PASS] normalize_msisdn(None) got None
+[PASS] normalize_msisdn('0712345678abc') got None
+[PASS] normalize_msisdn('255812345678') got None
+[PASS] mask hides middle digits 
+[PASS] whole_tzs rounds half up 
+[PASS] whole_tzs integer passthrough 
+[PASS] success statuses 
+[PASS] failure statuses 
+[PASS] unknown status is not treated as success or failure 
+[PASS] expiry ISO future 
+[PASS] expiry unreadable falls back to 5 min 
+[PASS] expiry in the past falls back to 5 min 
+[PASS] expiry numeric seconds-from-now 
+[PASS] valid signature accepted 
+[PASS] signature over different data rejected 
+[PASS] garbage signature rejected 
+[PASS] signature from a different key rejected 
+[PASS] bare base64 key body is wrapped and parsed 
+[PASS] callback with valid full-format signature accepted signature
+[PASS] changing the status invalidates the signature signature mismatch
+[PASS] short-format signature rejected by default signature mismatch
+[PASS] short-format signature accepted only when explicitly enabled signature
+[PASS] callback with no signature and no password rejected no signature
+[PASS] matching callback password accepted password
+[PASS] wrong callback password rejected no signature
+[PASS] azampay without credentials refuses (never falls back to sandbox) 
+[PASS] azampay with credentials returns the real gateway 
+[PASS] sandbox env is test mode 
+[PASS] production env is NOT test mode 
+[PASS] public config exposes methods but no secrets 
+[PASS] unknown provider refuses 
+[PASS] initiate returns the gateway transaction id 
+[PASS] initiate sends bearer token 
+[PASS] initiate sends the documented body 
+[PASS] sandbox env uses the sandbox hosts 
+[PASS] token is cached between calls 
+[PASS] X-API-Key sent only when configured 
+[PASS] gateway refusal raises a definitive error 
+[PASS] provider 5xx is an UNKNOWN outcome (not definitive) 
+48/48 passed

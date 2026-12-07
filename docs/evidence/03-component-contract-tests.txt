@@ -1,0 +1,47 @@
+# Component contract tests (no database, no network)
+# Recorded: 2026-12-08 00:15 EAST
+# Python: Python 3.14.7 (fresh virtual environment, Windows 11)
+# Code: commit 0a8d0f4 plus the uncommitted working-tree changes of this release
+# Command: python tests/test_component_contracts.py
+
+== test_data_access ==
+[PASS] PgConnection installs psycopg's dict_row factory
+[PASS] '?' placeholders are translated to psycopg's '%s' ('execute', 'SELECT * FROM users WHERE id = %s AND role = %s', ('u1', 'ADMIN'))
+[PASS] executemany translates placeholders and passes every row
+[PASS] executescript runs each ';'-separated statement once [('execute', 'CREATE TABLE a (x INT)', ()), ('execute', 'CREATE TABLE b (y INT)', ())]
+[PASS] commit and rollback are delegated to psycopg
+== test_payment_interfaces ==
+[PASS] SandboxGateway provides InstantPaymentGateway
+[PASS] AzamPayGateway provides MobileMoneyGateway
+[PASS] the two gateway kinds are told apart by async_flow
+[PASS] sandbox charge returns a paid PaymentResult with a reference
+[PASS] AzamPay without credentials raises PaymentNotConfiguredError (no silent sandbox fallback)
+[PASS] get_gateway() returns the sandbox in development
+== test_email_adapter ==
+[PASS] without RESEND_API_KEY the code is logged and nothing is raised
+[PASS] OTP email is POSTed to Resend's /emails endpoint with a Bearer key
+[PASS] the request body carries recipient, subject and the code
+[PASS] Resend unreachable -> EmailSendError (not a crash) Could not reach Resend: <urlopen error network down>
+[PASS] Resend rejection -> EmailSendError carrying the API status Resend API error 422: {"message":"invalid from"}
+== test_google_sign_in ==
+[PASS] Google sign-in not configured -> 503
+[PASS] Google's key endpoint unreachable -> 503 (503, 'Could not reach Google identity service.')
+[PASS] valid Google ID token is accepted and its claims returned {'iss': 'https://accounts.google.com', 'aud': 'contract-test.apps.googleusercont
+[PASS] token signed by another key -> 401
+[PASS] token for another app (audience) -> 401
+[PASS] expired token -> 401
+[PASS] wrong issuer -> 401
+[PASS] unknown key id -> 401
+[PASS] unverified Google email -> 401
+[PASS] garbage credential -> 401
+== test_api_error_contract ==
+[PASS] missing field -> 422 with a readable sentence Invalid input — email_or_username: Field required
+[PASS] Pydantic's machine-readable error list is still returned
+[PASS] several invalid fields -> one 422 naming them Invalid input — username: String should have at least 3 characters; email: Value error, invalid email address; password: String should have at least 8 characters
+[PASS] database unreachable -> 503 'temporarily unavailable' (not a 500) status=503 after 2.0s
+[PASS] the 503 tells clients when to retry
+[PASS] the outage is detected within the pool timeout (2 s here) 2.0s
+[PASS] /api/health reports 503 and database 'unavailable' {"status": "degraded", "components": {"database": "unavailable", "email": "log only (RESEND_API_KEY not set)", "google_sign_in": "not configured", "payments": "sandbox (no real money)"}}
+[PASS] /api/health still reports the other components
+[PASS] /api/config keeps working without the database
+TOTAL: 35  PASS: 35  FAIL: 0
