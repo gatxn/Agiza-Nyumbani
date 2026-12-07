@@ -1,7 +1,6 @@
 """Authentication: register, login, logout, Google sign-in, profile."""
 
-import json
-import urllib.request
+import logging
 
 import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -9,14 +8,24 @@ from pydantic import ValidationError
 
 from ..config import settings
 from ..db import PgConnection, new_id, row_to_dict, utcnow_iso
-from ..email_service import EmailSendError, send_otp_email
-from ..schemas import GoogleAuthIn, LoginIn, ProfileUpdateIn, RegisterIn, ResendOtpIn, VerifyOtpIn
+from ..email_service import EmailSendError, send_otp_email, send_password_reset_email
+from ..schemas import (
+    ForgotPasswordIn,
+    GoogleAuthIn,
+    LoginIn,
+    ProfileUpdateIn,
+    RegisterIn,
+    ResendOtpIn,
+    ResetPasswordIn,
+    VerifyOtpIn,
+)
 from ..security import (
     COOKIE_NAME,
     check_lockout,
     clear_login_failures,
     create_email_otp,
     create_session,
+    delete_all_sessions_for_user,
     delete_session,
     get_current_user,
     get_db,
@@ -28,8 +37,10 @@ from ..security import (
 )
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
+logger = logging.getLogger("agiza_nyumbani.auth")
 
 GOOGLE_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs"
+GOOGLE_ISSUERS = ("accounts.google.com", "https://accounts.google.com")
 
 
 def _set_session_cookie(response: Response, token: str, ttl_seconds: int) -> None:
@@ -80,7 +91,7 @@ def register(body: RegisterIn, conn: PgConnection = Depends(get_db)):
     try:
         send_otp_email(email, body.first_name, code)
     except EmailSendError as exc:
-        print(f"[auth.register] Failed to send OTP email to {email}: {exc}")
+        logger.warning("Register: failed to send OTP email to %s: %s", email, exc)
 
     return {"pending_verification": True, "email": email}
 
@@ -115,8 +126,40 @@ def resend_otp(body: ResendOtpIn, conn: PgConnection = Depends(get_db)):
     try:
         send_otp_email(email, user["first_name"], code)
     except EmailSendError as exc:
-        print(f"[auth.resend_otp] Failed to send OTP email to {email}: {exc}")
+        logger.warning("Resend OTP: failed to send OTP email to %s: %s", email, exc)
         raise HTTPException(status_code=503, detail="Could not send the verification email. Please try again shortly.") from exc
+    return {"ok": True}
+
+
+@router.post("/forgot-password")
+def forgot_password(body: ForgotPasswordIn, conn: PgConnection = Depends(get_db)):
+    email = body.email.lower().strip()
+    user = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+    if user is not None:
+        try:
+            code = create_email_otp(conn, user["id"])
+            send_password_reset_email(email, user["first_name"], code)
+        except HTTPException:
+            pass  # resend cooldown already active — do not leak this via the response
+        except EmailSendError as exc:
+            logger.warning("Forgot password: failed to send reset email to %s: %s", email, exc)
+    # Always the same generic response — never reveals whether the email exists.
+    return {"ok": True}
+
+
+@router.post("/reset-password")
+def reset_password(body: ResetPasswordIn, conn: PgConnection = Depends(get_db)):
+    email = body.email.lower().strip()
+    user = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+    if user is None:
+        raise HTTPException(status_code=400, detail="Invalid or expired code.")
+    verify_email_otp(conn, user["id"], body.code)  # raises 400/429 on wrong/expired/exhausted
+
+    salt, pwd_hash = hash_password(body.new_password)
+    conn.execute("UPDATE users SET password_salt = ?, password_hash = ?, updated_at = ? WHERE id = ?",
+                 (salt, pwd_hash, utcnow_iso(), user["id"]))
+    conn.commit()
+    delete_all_sessions_for_user(conn, user["id"])
     return {"ok": True}
 
 
@@ -161,33 +204,44 @@ def me(user: dict = Depends(get_current_user), conn: PgConnection = Depends(get_
     return {"user": public_user_payload(user, conn)}
 
 
+_google_jwk_client = None
+
+
+def _google_signing_key(jwt, credential: str):
+    """Google's public signing key for this token (matched by its `kid`).
+    PyJWKClient downloads Google's JWKS and caches it for an hour."""
+    global _google_jwk_client
+    if _google_jwk_client is None:
+        _google_jwk_client = jwt.PyJWKClient(GOOGLE_JWKS_URL, cache_keys=True, lifespan=3600, timeout=10)
+    return _google_jwk_client.get_signing_key_from_jwt(credential)
+
+
 def _verify_google_id_token(credential: str) -> dict:
+    """Verifies a Google Identity Services ID token (an RS256 JWT) with PyJWT:
+    signature against Google's published keys, audience = our client id,
+    issuer, expiry and a verified email. Failures of the Google component map
+    to 503 (not configured, dependency missing, Google unreachable); a bad
+    token maps to 401."""
     if not settings.google_client_id:
         raise HTTPException(status_code=503, detail="Google sign-in is not configured on this server.")
-    try:
-        with urllib.request.urlopen(GOOGLE_JWKS_URL, timeout=10) as resp:
-            jwks = json.loads(resp.read().decode("utf-8"))
-    except Exception as exc:
-        raise HTTPException(status_code=503, detail="Could not reach Google identity service.") from exc
     try:
         import jwt  # PyJWT
     except ImportError:
         raise HTTPException(status_code=503, detail="Google sign-in dependency (PyJWT) not installed.")
     try:
-        header = jwt.get_unverified_header(credential)
-        kid = header.get("kid")
-        key = next((k for k in jwks.get("keys", []) if k.get("kid") == kid), None)
-        if not key:
-            raise HTTPException(status_code=401, detail="Invalid Google credential.")
-        payload = jwt.decode(credential, key=key, algorithms=["RS256"],
-                             audience=settings.google_client_id)
-        if payload.get("iss") not in ("accounts.google.com", "https://accounts.google.com"):
-            raise HTTPException(status_code=401, detail="Invalid Google issuer.")
-        if not payload.get("email_verified", False):
-            raise HTTPException(status_code=401, detail="Google email not verified.")
-        return payload
-    except jwt.InvalidTokenError as exc:
+        signing_key = _google_signing_key(jwt, credential)
+    except jwt.PyJWKClientConnectionError as exc:
+        raise HTTPException(status_code=503, detail="Could not reach Google identity service.") from exc
+    except (jwt.PyJWKClientError, jwt.InvalidTokenError) as exc:  # unknown key id, malformed token
         raise HTTPException(status_code=401, detail="Invalid Google credential.") from exc
+    try:
+        payload = jwt.decode(credential, key=signing_key, algorithms=["RS256"],
+                             audience=settings.google_client_id, issuer=GOOGLE_ISSUERS)
+    except jwt.InvalidTokenError as exc:  # bad signature, expired, wrong audience or issuer
+        raise HTTPException(status_code=401, detail="Invalid Google credential.") from exc
+    if not payload.get("email_verified", False):
+        raise HTTPException(status_code=401, detail="Google email not verified.")
+    return payload
 
 
 @router.post("/google")

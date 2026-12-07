@@ -9,9 +9,10 @@ import json
 
 from fastapi import APIRouter, Depends, HTTPException
 
+from ..config import settings
 from ..db import PgConnection, discounted_price, new_id, row_to_dict, utcnow_iso, vendor_category_names
 from ..schemas import ReviewIn
-from ..security import get_current_user, get_db
+from ..security import get_current_user, get_db, rate_limited
 
 router = APIRouter(prefix="/api", tags=["catalog"])
 
@@ -45,7 +46,8 @@ def _product_dict(row, viewer: dict | None = None) -> dict:
     return p
 
 
-@router.get("/catalog")
+@router.get("/catalog",
+            dependencies=[Depends(rate_limited("catalog_browse", settings.rate_limit_catalog_per_minute))])
 def catalog(viewer: dict | None = Depends(get_current_user),
             conn: PgConnection = Depends(get_db)):
     """Categories + public products (approved vendors only)."""
@@ -110,7 +112,8 @@ def product_detail(product_id: str, viewer: dict | None = Depends(get_current_us
     return {"product": product, "vendor": vendor, "reviews": reviews, "similar": similar}
 
 
-@router.get("/catalog/search")
+@router.get("/catalog/search",
+            dependencies=[Depends(rate_limited("catalog_browse", settings.rate_limit_catalog_per_minute))])
 def search(q: str = "", category: str = "", type: str = "",
            viewer: dict | None = Depends(get_current_user),
            conn: PgConnection = Depends(get_db)):
@@ -135,7 +138,8 @@ def search(q: str = "", category: str = "", type: str = "",
     return {"products": [_product_dict(r, viewer) for r in rows]}
 
 
-@router.post("/catalog/products/{product_id}/reviews", status_code=201)
+@router.post("/catalog/products/{product_id}/reviews", status_code=201,
+             dependencies=[Depends(rate_limited("review", settings.rate_limit_review_per_minute))])
 def add_review(product_id: str, body: ReviewIn, user: dict = Depends(get_current_user),
                conn: PgConnection = Depends(get_db)):
     row = conn.execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()

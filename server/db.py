@@ -311,6 +311,32 @@ CREATE TABLE IF NOT EXISTS payments (
 CREATE INDEX IF NOT EXISTS idx_payments_order   ON payments(order_id);
 CREATE INDEX IF NOT EXISTS idx_payments_user    ON payments(user_id);
 
+-- One row per online (mobile-money) checkout attempt. A multi-vendor cart
+-- becomes several orders but a single charge, so the charge lives here and
+-- orders point back to it. `id` is also the externalId sent to the gateway.
+-- The payer's phone number is kept masked only, and callback_payload never
+-- stores the gateway's user/password fields.
+CREATE TABLE IF NOT EXISTS payment_intents (
+  id                     TEXT PRIMARY KEY,
+  user_id                TEXT NOT NULL REFERENCES users(id),
+  provider               TEXT NOT NULL,
+  channel                TEXT,
+  msisdn_masked          TEXT,
+  amount                 DOUBLE PRECISION NOT NULL,
+  currency               TEXT NOT NULL DEFAULT 'TZS',
+  status                 TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','paid','failed')),
+  failure_reason         TEXT,
+  gateway_transaction_id TEXT,
+  gateway_reference      TEXT,
+  callback_payload       TEXT,
+  expires_at             BIGINT NOT NULL,
+  created_at             TEXT,
+  updated_at             TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_payment_intents_user   ON payment_intents(user_id);
+CREATE INDEX IF NOT EXISTS idx_payment_intents_status ON payment_intents(status, expires_at);
+
 CREATE TABLE IF NOT EXISTS login_attempts (
   id         SERIAL PRIMARY KEY,
   identifier TEXT NOT NULL,
@@ -319,6 +345,16 @@ CREATE TABLE IF NOT EXISTS login_attempts (
 );
 
 CREATE INDEX IF NOT EXISTS idx_login_attempts_identifier ON login_attempts(identifier);
+
+-- Generic per-IP, per-endpoint rate limiting (checkout, reviews, catalog browse/search).
+CREATE TABLE IF NOT EXISTS rate_limit_hits (
+  id         SERIAL PRIMARY KEY,
+  identifier TEXT NOT NULL,
+  endpoint   TEXT NOT NULL,
+  hit_at     BIGINT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_rate_limit_hits_lookup ON rate_limit_hits(identifier, endpoint, hit_at);
 
 -- Email OTP verification (registration). code_hash, never the plaintext code.
 CREATE TABLE IF NOT EXISTS email_otps (
@@ -350,6 +386,9 @@ ALTER TABLE order_items ADD COLUMN IF NOT EXISTS original_price DOUBLE PRECISION
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS dropoff_lat DOUBLE PRECISION;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS dropoff_lng DOUBLE PRECISION;
 ALTER TABLE payments ADD COLUMN IF NOT EXISTS delivery_id TEXT REFERENCES deliveries(id) ON DELETE SET NULL;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_intent_id TEXT REFERENCES payment_intents(id) ON DELETE SET NULL;
+ALTER TABLE payment_intents ADD COLUMN IF NOT EXISTS booking_id TEXT REFERENCES bookings(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_orders_payment_intent ON orders(payment_intent_id);
 """
 
 
@@ -398,8 +437,10 @@ class PgConnection:
         return cur
 
     def executescript(self, sql: str):
-        """Runs a `;`-separated block of DDL. Only used for schema bootstrap,
-        where no statement contains a semicolon inside a literal."""
+        """Runs a `;`-separated block of DDL. Only used for schema bootstrap.
+        It splits on every `;`, so the schema must not contain a semicolon
+        anywhere else — not inside a string literal and not inside an SQL
+        comment either."""
         cur = self._raw.cursor()
         for statement in sql.split(";"):
             statement = statement.strip()
@@ -454,10 +495,23 @@ def get_pool() -> ConnectionPool:
             settings.database_url,
             min_size=settings.db_pool_min_size,
             max_size=settings.db_pool_max_size,
+            timeout=settings.db_pool_timeout,
             configure=_disable_server_side_prepare,
             open=True,
         )
     return _pool
+
+
+def database_is_reachable(timeout: float = 3.0) -> bool:
+    """Health probe: True when a pooled connection can run `SELECT 1` within
+    `timeout` seconds. Never raises — a missing DATABASE_URL, an unreachable
+    host and an exhausted pool all simply report False."""
+    try:
+        with get_pool().connection(timeout=timeout) as raw:
+            raw.execute("SELECT 1")
+        return True
+    except Exception:
+        return False
 
 
 def connect() -> PgConnection:

@@ -9,6 +9,7 @@ import { showToast } from '../app.js';
 import { t } from '../i18n.js';
 import { formatMoney } from '../currency.js';
 import { api, ApiError } from '../api.js';
+import { attachModalA11y, setButtonLoading } from '../ui-helpers.js';
 
 let activeProduct = null;
 let currentImageIndex = 0;
@@ -16,6 +17,8 @@ let userRatingInput = 5;
 let pushedProductRoute = false;
 let detailReviews = [];
 let detailVendor = null;
+let productModalA11yCleanup = null;
+let productModalTriggerEl = null;
 
 // Public open: mirrors /products/:id into the browser history so Back/Forward
 // navigates into/out of the detail overlay without fake entries.
@@ -35,6 +38,7 @@ export function showProductModal(product) {
   activeProduct = product;
   currentImageIndex = 0;
   userRatingInput = 5;
+  productModalTriggerEl = document.activeElement;
 
   let modalBackdrop = document.getElementById('modal-product-detail');
   if (!modalBackdrop) {
@@ -86,6 +90,7 @@ export function hideProductModal() {
       document.body.style.overflow = '';
     }
   }
+  if (productModalA11yCleanup) { productModalA11yCleanup(); productModalA11yCleanup = null; }
 }
 
 function renderModalContent(container) {
@@ -331,6 +336,9 @@ function renderModalContent(container) {
 }
 
 function attachModalEvents(container, product) {
+  if (productModalA11yCleanup) productModalA11yCleanup();
+  productModalA11yCleanup = attachModalA11y(container, { closeFn: closeProductModal, triggerEl: productModalTriggerEl });
+
   // Close buttons
   const btnClose = container.querySelector('#btn-close-product-modal');
   if (btnClose) btnClose.addEventListener('click', closeProductModal);
@@ -438,10 +446,7 @@ function attachModalEvents(container, product) {
       }
 
       const btn = btnSubmitRev;
-      if (btn) {
-        btn.disabled = true;
-        btn.textContent = t('product.submittingReview');
-      }
+      setButtonLoading(btn, true, t('product.submittingReview'));
 
       try {
         await api.catalog.addReview(product.id, { rating: userRatingInput, comment });
@@ -451,10 +456,7 @@ function attachModalEvents(container, product) {
         renderModalContent(container);
       } catch (err) {
         showToast(t('toast.reviewFailed'), err.detail || err.message || '', 'error');
-        if (btn) {
-          btn.disabled = false;
-          btn.textContent = t('product.submitReview');
-        }
+        setButtonLoading(btn, false);
       }
     });
   }

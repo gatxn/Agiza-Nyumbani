@@ -13,6 +13,7 @@ import { t } from '../i18n.js';
 import { formatMoney } from '../currency.js';
 import { api } from '../api.js';
 import { CATEGORY_FEATHER_ICONS, CATEGORY_FALLBACK_ICON } from './category-carousel.js';
+import { openConfirmDialog, openPromptDialog, attachModalA11y, setButtonLoading } from '../ui-helpers.js';
 import { getCurrentPosition } from '../geolocation.js';
 
 let activeVendorTab = 'catalog'; // 'catalog' | 'bookings' | 'orders' | 'settings'
@@ -22,6 +23,8 @@ let editingProduct = null;
 let listingImages = [];     // data: URI strings (no upload backend — see resizeListingImageToDataUrl)
 let listingAvailDays = [];  // e.g. ['Monday', 'Tuesday', ...]
 let listingAvailSlots = []; // e.g. ['09:00 AM', '02:00 PM', ...]
+let listingModalA11yCleanup = null;
+let csvModalA11yCleanup = null;
 const LISTING_MAX_PHOTOS = 8; // matches server/schemas.py ProductIn.images max_length
 const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
@@ -768,7 +771,7 @@ export function renderVendorOnboarding(container) {
     }
 
     const btnSubmit = document.getElementById('btn-vapply-submit');
-    if (btnSubmit) btnSubmit.disabled = true;
+    setButtonLoading(btnSubmit, true, t('common.submitting'));
 
     try {
       await api.vendor.apply({
@@ -797,7 +800,7 @@ export function renderVendorOnboarding(container) {
         window.marketplaceSwitchHubMode('customer');
       }
     } catch (err) {
-      if (btnSubmit) btnSubmit.disabled = false;
+      setButtonLoading(btnSubmit, false);
       showToast(t('toast.applicationFailed'), err.detail || err.message || '', 'error');
     }
   };
@@ -912,7 +915,13 @@ function attachVendorPortalEvents(container) {
   };
 
   window.marketplaceDeleteListing = async (productId) => {
-    if (!confirm(t('vendor.deleteConfirm'))) return;
+    const ok = await openConfirmDialog({
+      title: t('vendor.deleteListingTitle'),
+      message: t('vendor.deleteConfirm'),
+      confirmLabel: t('common.delete'),
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await api.vendor.deleteProduct(productId);
       showToast(t('toast.listingRemoved'), t('toast.listingRemovedMsg'), 'info');
@@ -935,7 +944,11 @@ function attachVendorPortalEvents(container) {
   };
 
   window.marketplaceVendorDeclineBooking = async (bookingId) => {
-    const reason = prompt(t('vendor.declinePrompt'), 'Schedule conflict with existing on-site service.');
+    const result = await openPromptDialog({
+      title: t('vendor.declineBookingTitle'),
+      fields: [{ id: 'reason', label: t('vendor.declinePrompt'), defaultValue: 'Schedule conflict with existing on-site service.' }],
+    });
+    const reason = result?.reason;
     if (!reason) return;
     try {
       await api.vendor.updateBooking(bookingId, { status: 'declined', decline_reason: reason });
@@ -948,10 +961,16 @@ function attachVendorPortalEvents(container) {
   };
 
   window.marketplaceVendorRescheduleBooking = async (bookingId) => {
-    const newDate = prompt(t('vendor.rescheduleDatePrompt'), 'YYYY-MM-DD');
-    if (!newDate) return;
-    const newSlot = prompt(t('vendor.rescheduleSlotPrompt'), '02:00 PM');
-    if (!newSlot) return;
+    const result = await openPromptDialog({
+      title: t('vendor.rescheduleTitle'),
+      fields: [
+        { id: 'newDate', label: t('vendor.rescheduleDatePrompt'), placeholder: 'YYYY-MM-DD' },
+        { id: 'newSlot', label: t('vendor.rescheduleSlotPrompt'), placeholder: '02:00 PM' },
+      ],
+    });
+    const newDate = result?.newDate;
+    const newSlot = result?.newSlot;
+    if (!newDate || !newSlot) return;
     try {
       await api.vendor.rescheduleBooking(bookingId, newDate.trim(), newSlot.trim());
       showToast(t('toast.rescheduled'), t('toast.rescheduledMsg'), 'success');
@@ -1028,7 +1047,7 @@ function attachVendorPortalEvents(container) {
   const btnUseLocation = container.querySelector('#btn-vendor-use-location');
   if (btnUseLocation) {
     btnUseLocation.addEventListener('click', async () => {
-      btnUseLocation.disabled = true;
+      setButtonLoading(btnUseLocation, true, t('common.locating'));
       try {
         const coords = await getCurrentPosition();
         document.getElementById('vset-pickup-lat').value = coords.lat;
@@ -1039,7 +1058,7 @@ function attachVendorPortalEvents(container) {
       } catch (err) {
         showToast(t('toast.locationFailed'), err.message || '', 'error');
       } finally {
-        btnUseLocation.disabled = false;
+        setButtonLoading(btnUseLocation, false);
       }
     });
   }
@@ -1163,7 +1182,20 @@ function renderListingServiceSection(product) {
   `;
 }
 
+function closeListingModal() {
+  const modalBackdrop = document.getElementById('modal-listing-crud');
+  if (modalBackdrop) {
+    modalBackdrop.classList.remove('active');
+    if (!document.querySelector('.modal-backdrop.active, .drawer-backdrop.active')) {
+      document.body.style.overflow = '';
+    }
+  }
+  if (listingModalA11yCleanup) { listingModalA11yCleanup(); listingModalA11yCleanup = null; }
+}
+window.marketplaceCloseListingModal = closeListingModal;
+
 function openListingModal(product) {
+  const triggerEl = document.activeElement;
   let modalBackdrop = document.getElementById('modal-listing-crud');
   if (!modalBackdrop) {
     modalBackdrop = document.createElement('div');
@@ -1190,7 +1222,7 @@ function openListingModal(product) {
     <div class="modal-content modal-lg">
       <div class="modal-header">
         <h2 class="modal-title" style="font-size: var(--text-lg);">${isEdit ? t('vendor.editListing') : t('vendor.newListing')}</h2>
-        <button class="modal-close" onclick="document.getElementById('modal-listing-crud').classList.remove('active'); document.body.style.overflow='';" title="Close">
+        <button class="modal-close" onclick="window.marketplaceCloseListingModal();" title="Close">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
         </button>
       </div>
@@ -1253,7 +1285,7 @@ function openListingModal(product) {
           ${renderListingPhotosSection()}
 
           <div class="flex justify-end gap-3" style="margin-top: var(--space-4);">
-            <button type="button" class="btn btn-secondary" onclick="document.getElementById('modal-listing-crud').classList.remove('active'); document.body.style.overflow='';">${t('common.cancel')}</button>
+            <button type="button" class="btn btn-secondary" onclick="window.marketplaceCloseListingModal();">${t('common.cancel')}</button>
             <button type="submit" class="btn btn-primary" id="btn-list-submit">${isEdit ? t('common.save') : t('common.publishListing')}</button>
           </div>
         </form>
@@ -1386,7 +1418,7 @@ function openListingModal(product) {
     };
 
     const btnSubmit = document.getElementById('btn-list-submit');
-    if (btnSubmit) btnSubmit.disabled = true;
+    setButtonLoading(btnSubmit, true, t('common.saving'));
 
     try {
       if (existingId) {
@@ -1396,19 +1428,20 @@ function openListingModal(product) {
         await api.vendor.createProduct(payload);
         showToast(t('toast.listingSaved'), t('toast.listingSavedMsg', { name: title }), 'success');
       }
-      document.getElementById('modal-listing-crud').classList.remove('active');
-      document.body.style.overflow = '';
+      closeListingModal();
       await refreshVendorData();
       const container = vendorContainer;
       if (container) renderVendorPortal(container);
     } catch (err) {
-      if (btnSubmit) btnSubmit.disabled = false;
+      setButtonLoading(btnSubmit, false);
       showToast(t('toast.saveFailed'), err.detail || err.message || '', 'error');
     }
   };
 
+  modalBackdrop.addEventListener('click', (e) => { if (e.target === modalBackdrop) closeListingModal(); });
   modalBackdrop.classList.add('active');
   document.body.style.overflow = 'hidden';
+  listingModalA11yCleanup = attachModalA11y(modalBackdrop, { closeFn: closeListingModal, triggerEl });
 }
 
 // Wires the remove (✕) button on either every existing spec row (initial
@@ -1450,7 +1483,20 @@ function wireListingPhotoRemoveButtons(scope) {
   });
 }
 
+function closeCsvImportModal() {
+  const modalBackdrop = document.getElementById('modal-csv-import');
+  if (modalBackdrop) {
+    modalBackdrop.classList.remove('active');
+    if (!document.querySelector('.modal-backdrop.active, .drawer-backdrop.active')) {
+      document.body.style.overflow = '';
+    }
+  }
+  if (csvModalA11yCleanup) { csvModalA11yCleanup(); csvModalA11yCleanup = null; }
+}
+window.marketplaceCloseCsvImportModal = closeCsvImportModal;
+
 function openCsvImportModal() {
+  const triggerEl = document.activeElement;
   let modalBackdrop = document.getElementById('modal-csv-import');
   if (!modalBackdrop) {
     modalBackdrop = document.createElement('div');
@@ -1463,7 +1509,7 @@ function openCsvImportModal() {
     <div class="modal-content">
       <div class="modal-header">
         <h2 class="modal-title" style="font-size: var(--text-lg);">${t('vendor.bulkImport')}</h2>
-        <button class="modal-close" onclick="document.getElementById('modal-csv-import').classList.remove('active'); document.body.style.overflow='';" title="Close">
+        <button class="modal-close" onclick="window.marketplaceCloseCsvImportModal();" title="Close">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
         </button>
       </div>
@@ -1474,7 +1520,7 @@ function openCsvImportModal() {
         <input type="file" class="form-input" id="csv-file-input" accept=".csv,text/csv" style="padding: var(--space-3);">
       </div>
       <div class="modal-footer">
-        <button class="btn btn-secondary" onclick="document.getElementById('modal-csv-import').classList.remove('active'); document.body.style.overflow='';">${t('common.cancel')}</button>
+        <button class="btn btn-secondary" onclick="window.marketplaceCloseCsvImportModal();">${t('common.cancel')}</button>
         <button class="btn btn-primary" id="btn-run-csv-import">${t('vendor.importItems')}</button>
       </div>
     </div>
@@ -1488,24 +1534,25 @@ function openCsvImportModal() {
       return;
     }
     const btnRun = document.getElementById('btn-run-csv-import');
-    if (btnRun) btnRun.disabled = true;
+    setButtonLoading(btnRun, true, t('common.submitting'));
     try {
       const res = await api.vendor.importProducts(file);
       const created = (res && res.created) || 0;
       showToast(t('toast.csvImport'), t('toast.csvImportMsg', { count: created }), 'success');
-      modalBackdrop.classList.remove('active');
-      document.body.style.overflow = '';
+      closeCsvImportModal();
       await refreshVendorData();
       const container = vendorContainer;
       if (container) renderVendorPortal(container);
     } catch (err) {
-      if (btnRun) btnRun.disabled = false;
+      setButtonLoading(btnRun, false);
       showToast(t('toast.saveFailed'), err.detail || err.message || '', 'error');
     }
   });
 
+  modalBackdrop.addEventListener('click', (e) => { if (e.target === modalBackdrop) closeCsvImportModal(); });
   modalBackdrop.classList.add('active');
   document.body.style.overflow = 'hidden';
+  csvModalA11yCleanup = attachModalA11y(modalBackdrop, { closeFn: closeCsvImportModal, triggerEl });
 }
 
 function escapeHtml(str) {

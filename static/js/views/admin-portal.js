@@ -12,6 +12,7 @@ import { showToast } from '../app.js';
 import { t } from '../i18n.js';
 import { formatMoney } from '../currency.js';
 import { api } from '../api.js';
+import { openPromptDialog, attachModalA11y } from '../ui-helpers.js';
 
 let activeAdminTab = 'vendors'; // 'vendors' | 'payments' | 'users' | 'categories' | 'drivers' | 'deliveries'
 
@@ -671,7 +672,12 @@ function attachAdminPortalEvents(container) {
   };
 
   window.marketplaceAdminRejectVendor = async (vendorId) => {
-    const feedback = prompt(t('admin.rejectPrompt'), t('admin.rejectDefault'));
+    const result = await openPromptDialog({
+      title: t('admin.rejectVendorTitle'),
+      fields: [{ id: 'feedback', label: t('admin.rejectPrompt'), defaultValue: t('admin.rejectDefault') }],
+      confirmLabel: t('admin.reject'),
+    });
+    const feedback = result?.feedback;
     if (!feedback) return;
     try {
       await api.admin.reviewVendor(vendorId, { decision: 'reject', feedback });
@@ -708,7 +714,12 @@ function attachAdminPortalEvents(container) {
   };
 
   window.marketplaceAdminRejectDriver = async (userId) => {
-    const feedback = prompt(t('admin.rejectPrompt'), t('admin.rejectDefault'));
+    const result = await openPromptDialog({
+      title: t('admin.rejectDriverTitle'),
+      fields: [{ id: 'feedback', label: t('admin.rejectPrompt'), defaultValue: t('admin.rejectDefault') }],
+      confirmLabel: t('admin.reject'),
+    });
+    const feedback = result?.feedback;
     if (!feedback) return;
     try {
       await api.admin.reviewDriver(userId, { decision: 'reject', feedback });
@@ -734,7 +745,12 @@ function attachAdminPortalEvents(container) {
   };
 
   window.marketplaceAdminReassignDelivery = async (deliveryId) => {
-    const driverId = prompt(t('admin.reassignPrompt'), '');
+    const result = await openPromptDialog({
+      title: t('admin.reassignTitle'),
+      fields: [{ id: 'driverId', label: t('admin.reassignPrompt') }],
+      confirmLabel: t('admin.reassign'),
+    });
+    const driverId = result?.driverId;
     if (!driverId) return;
     try {
       await api.admin.reassignDelivery(deliveryId, driverId.trim());
@@ -759,9 +775,23 @@ function attachAdminPortalEvents(container) {
     }
   };
 
+  let permitViewerA11yCleanup = null;
+
+  window.marketplaceClosePermitViewer = () => {
+    const modalBackdrop = document.getElementById('modal-permit-viewer');
+    if (modalBackdrop) {
+      modalBackdrop.classList.remove('active');
+      if (!document.querySelector('.modal-backdrop.active, .drawer-backdrop.active')) {
+        document.body.style.overflow = '';
+      }
+    }
+    if (permitViewerA11yCleanup) { permitViewerA11yCleanup(); permitViewerA11yCleanup = null; }
+  };
+
   window.marketplaceViewPermitDoc = (vendorId) => {
     const vendor = adminData.vendors.find(v => v.id === vendorId);
     if (!vendor) return;
+    const triggerEl = document.activeElement;
 
     let modalBackdrop = document.getElementById('modal-permit-viewer');
     if (!modalBackdrop) {
@@ -775,7 +805,7 @@ function attachAdminPortalEvents(container) {
       <div class="modal-content">
         <div class="modal-header">
           <h2 class="modal-title" style="font-size: var(--text-lg);">${t('admin.permitVerification')}</h2>
-          <button class="modal-close" onclick="document.getElementById('modal-permit-viewer').classList.remove('active'); document.body.style.overflow='';" title="Close">
+          <button class="modal-close" onclick="window.marketplaceClosePermitViewer();" title="Close">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
           </button>
         </div>
@@ -799,9 +829,9 @@ function attachAdminPortalEvents(container) {
           </div>
         </div>
         <div class="modal-footer">
-          <button class="btn btn-secondary" onclick="document.getElementById('modal-permit-viewer').classList.remove('active'); document.body.style.overflow='';">${t('common.close')}</button>
+          <button class="btn btn-secondary" onclick="window.marketplaceClosePermitViewer();">${t('common.close')}</button>
           ${vendor.approval_status === 'pending' ? `
-            <button class="btn btn-success" onclick="window.marketplaceAdminApproveVendor('${vendor.id}'); document.getElementById('modal-permit-viewer').classList.remove('active'); document.body.style.overflow='';">
+            <button class="btn btn-success" onclick="window.marketplaceAdminApproveVendor('${vendor.id}'); window.marketplaceClosePermitViewer();">
               ${t('admin.verifyApprove')}
             </button>
           ` : ''}
@@ -809,12 +839,18 @@ function attachAdminPortalEvents(container) {
       </div>
     `;
 
+    modalBackdrop.addEventListener('click', (e) => { if (e.target === modalBackdrop) window.marketplaceClosePermitViewer(); });
     modalBackdrop.classList.add('active');
     document.body.style.overflow = 'hidden';
+    permitViewerA11yCleanup = attachModalA11y(modalBackdrop, { closeFn: window.marketplaceClosePermitViewer, triggerEl });
   };
 
   window.marketplaceAddCategoryModal = async () => {
-    const name = prompt(t('admin.categoryPrompt'), t('admin.categoryDefault'));
+    const result = await openPromptDialog({
+      title: t('admin.categoryCreateTitle'),
+      fields: [{ id: 'name', label: t('admin.categoryPrompt'), defaultValue: t('admin.categoryDefault') }],
+    });
+    const name = result?.name;
     if (!name) return;
     const slug = name.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '');
     try {
@@ -830,10 +866,17 @@ function attachAdminPortalEvents(container) {
   window.marketplaceEditCategory = async (categoryId) => {
     const cat = adminData.categories.find(c => c.id === categoryId);
     if (!cat) return;
-    const name = prompt(t('admin.categoryPrompt'), cat.name);
-    if (!name) return;
+    const result = await openPromptDialog({
+      title: t('admin.categoryEditTitle'),
+      fields: [
+        { id: 'name', label: t('admin.categoryPrompt'), defaultValue: cat.name },
+        { id: 'icon', label: t('admin.categoryIcon'), defaultValue: cat.icon || 'tag' },
+      ],
+    });
+    if (!result?.name) return;
+    const name = result.name;
     const slug = name.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '');
-    const icon = prompt(t('admin.categoryIcon'), cat.icon || 'tag') || 'tag';
+    const icon = result.icon || 'tag';
     try {
       await api.admin.updateCategory(categoryId, { name, slug, icon });
       showToast(t('toast.categoryUpdated'), t('toast.categoryUpdatedMsg'), 'success');

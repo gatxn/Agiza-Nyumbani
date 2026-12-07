@@ -49,12 +49,19 @@ class Settings:
         # under your Postgres provider's total connection limit.
         self.db_pool_min_size: int = int(os.getenv("DB_POOL_MIN_SIZE", "2"))
         self.db_pool_max_size: int = int(os.getenv("DB_POOL_MAX_SIZE", "10"))
+        # How long a request waits for a free pooled connection before giving
+        # up. When the database is unreachable this is what turns into the
+        # API's 503 "database unavailable" answer, so keep it short.
+        self.db_pool_timeout: float = float(os.getenv("DB_POOL_TIMEOUT", "10"))
 
         # Sessions
         self.session_ttl_seconds: int = int(os.getenv("SESSION_TTL_SECONDS", "7200"))
         self.remember_ttl_seconds: int = int(os.getenv("REMEMBER_TTL_SECONDS", "604800"))
         self.max_failed_attempts: int = int(os.getenv("MAX_FAILED_ATTEMPTS", "5"))
         self.lockout_seconds: int = int(os.getenv("LOCKOUT_SECONDS", "900"))
+        self.rate_limit_checkout_per_minute: int = int(os.getenv("RATE_LIMIT_CHECKOUT_PER_MIN", "10"))
+        self.rate_limit_review_per_minute: int = int(os.getenv("RATE_LIMIT_REVIEW_PER_MIN", "5"))
+        self.rate_limit_catalog_per_minute: int = int(os.getenv("RATE_LIMIT_CATALOG_PER_MIN", "60"))
 
         # Secret used to sign the session cookie value (opaque token only; DB is
         # the session store, so this does not need to be kept secret between
@@ -84,6 +91,44 @@ class Settings:
         self.payment_public_key: str = os.getenv("PAYMENT_PUBLIC_KEY", "").strip()
         self.payment_secret_key: str = os.getenv("PAYMENT_SECRET_KEY", "").strip()
         self.payment_webhook_secret: str = os.getenv("PAYMENT_WEBHOOK_SECRET", "").strip()
+
+        # AzamPay (PAYMENT_PROVIDER=azampay). AZAMPAY_ENV picks which AzamPay
+        # environment is used: "sandbox" (test money, test credentials) or
+        # "production" (real money, credentials issued after KYC approval).
+        # The two environments use different credentials and different hosts;
+        # mixing them is the most common integration mistake, so the base URLs
+        # default from AZAMPAY_ENV and can only be overridden explicitly.
+        self.azampay_env: str = os.getenv("AZAMPAY_ENV", "sandbox").strip().lower()
+        self.azampay_app_name: str = os.getenv("AZAMPAY_APP_NAME", "").strip()
+        self.azampay_client_id: str = os.getenv("AZAMPAY_CLIENT_ID", "").strip()
+        self.azampay_client_secret: str = os.getenv("AZAMPAY_CLIENT_SECRET", "").strip()
+        self.azampay_api_key: str = os.getenv("AZAMPAY_API_KEY", "").strip()  # optional X-API-Key header
+        _is_prod = self.azampay_env == "production"
+        self.azampay_auth_url: str = os.getenv(
+            "AZAMPAY_AUTH_URL",
+            "https://authenticator.azampay.co.tz" if _is_prod else "https://authenticator-sandbox.azampay.co.tz",
+        ).strip().rstrip("/")
+        self.azampay_checkout_url: str = os.getenv(
+            "AZAMPAY_CHECKOUT_URL",
+            "https://checkout.azampay.co.tz" if _is_prod else "https://sandbox.azampay.co.tz",
+        ).strip().rstrip("/")
+        # Optional shared secret AzamPay includes in callbacks (the `password`
+        # field). A callback is accepted when its RSA signature verifies OR when
+        # this is set and matches; with neither, every callback is rejected.
+        self.azampay_callback_password: str = os.getenv("AZAMPAY_CALLBACK_PASSWORD", "").strip()
+        # AzamPay's docs describe two different signed-data formats. The full
+        # one (utilityref+externalreference+transactionstatus+operator) is
+        # accepted always; the shorter one (utilityref+externalreference) only
+        # when this is explicitly enabled after AzamPay confirms it.
+        self.azampay_allow_short_signature: bool = os.getenv("AZAMPAY_ALLOW_SHORT_SIGNATURE", "0").lower() in ("1", "true", "yes")
+        # How long an unpaid mobile-money checkout holds its stock before it
+        # is expired and the cart is restored.
+        self.payment_intent_ttl_minutes: int = int(os.getenv("PAYMENT_INTENT_TTL_MINUTES", "15"))
+        # Public https origin of this deployment, used only to log the callback
+        # URL that must be registered with AzamPay.
+        self.public_base_url: str = os.getenv("PUBLIC_BASE_URL", "").strip().rstrip("/")
+        # Cash on delivery stays available next to online payment unless disabled.
+        self.cash_on_delivery_enabled: bool = os.getenv("CASH_ON_DELIVERY_ENABLED", "1").lower() in ("1", "true", "yes")
 
         # Shipping & tax (authoritative server-side business rules, TZS).
         self.free_shipping_threshold: float = float(os.getenv("FREE_SHIPPING_THRESHOLD", "500000"))

@@ -195,11 +195,13 @@ window.marketplaceNavigateHome = navigateHome;
 function renderAppStructure() {
   const app = document.getElementById('app');
   app.innerHTML = `
+    <a href="#main-view-container" class="skip-link">${t('common.skipToContent')}</a>
+
     <!-- Global Sticky Header -->
     <header class="site-header" id="site-header"></header>
 
     <!-- Main View Container (Defaults to Landing Page) -->
-    <main class="container" id="main-view-container" style="flex: 1;"></main>
+    <main class="container" id="main-view-container" tabindex="-1" style="flex: 1; outline: none;"></main>
 
     <!-- Global Footer -->
     <footer id="site-footer" style="background: var(--bg-surface); border-top: 1px solid var(--border-color); padding: var(--space-8) var(--space-6); margin-top: auto;"></footer>

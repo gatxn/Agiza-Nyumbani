@@ -2,20 +2,45 @@
 
 Server-authoritative totals (fixes the old display-vs-charge mismatch), per
 vendor order splitting (fixes the old cart[0]-attribution bug), real shipping
-address capture, stock decrement, and an explicit payments ledger. Live
-payment providers raise a clear error until credentials are configured.
+address capture, stock decrement, and an explicit payments ledger.
+
+Three payment paths:
+
+* sandbox (local development): the order is charged and marked paid at once.
+* cash on delivery: the order is confirmed at once, payment stays pending
+  until the driver delivers it.
+* online mobile money (AzamPay): the orders are created awaiting payment, one
+  payment prompt is sent to the customer's phone for the whole cart, and the
+  orders only become paid when AzamPay's verified callback arrives
+  (routers/payments.py). A refused or expired payment cancels the orders,
+  returns the stock and puts the items back in the cart.
 """
 
 import json
+import logging
 
 from fastapi import APIRouter, Depends, HTTPException
 
 from ..config import settings
-from ..db import PgConnection, find_nearest_available_driver, new_id, row_to_dict, utcnow_iso
-from ..payments import PaymentNotConfiguredError, get_gateway, serialize_payment
+from ..db import PgConnection, new_id, now_ms, utcnow_iso
+from ..payment_flow import expire_stale_intents, finalize_new_order, load_order_bundle, send_payment_prompt
+from ..payments import (
+    AZAMPAY_MAX_AMOUNT,
+    MNO_PROVIDERS,
+    PaymentGatewayError,
+    PaymentNotConfiguredError,
+    get_gateway,
+    is_test_mode,
+    mask_msisdn,
+    normalize_msisdn,
+    public_payment_config,
+    whole_tzs,
+)
 from ..schemas import CheckoutIn
-from ..security import get_current_user, get_db
+from ..security import get_current_user, get_db, rate_limited
 from .cart import cart_items
+
+logger = logging.getLogger("agiza_nyumbani.payments")
 
 router = APIRouter(prefix="/api/checkout", tags=["checkout"])
 
@@ -63,28 +88,66 @@ def checkout_summary(user: dict = Depends(get_current_user), conn: PgConnection 
         t = compute_order_totals(v["subtotal"], v["savings"])
         v["shipping_fee"] = t["shipping_fee"]
         v["total_amount"] = t["total_amount"]
+    grand_total = round(sum(v["total_amount"] for v in by_vendor.values()), 2)
     return {
         "items": items,
         "count": sum(i["quantity"] for i in items),
         "totals": totals,
         "by_vendor": by_vendor,
+        "chargeAmount": whole_tzs(grand_total),
         "currency": settings.currency,
         "freeShippingThreshold": settings.free_shipping_threshold,
         "shippingFee": settings.shipping_fee,
         "taxRate": settings.tax_rate,
-        "paymentProvider": settings.payment_provider,
-        "sandboxMode": settings.payment_provider in ("sandbox", "test", "local", ""),
+        **public_payment_config(),
     }
 
 
-@router.post("", status_code=201)
+def _validate_payment_choice(body: CheckoutIn) -> tuple[str, str | None, str | None]:
+    """Returns (mode, msisdn, mobile_provider) where mode is
+    ``sandbox`` | ``cash`` | ``online``."""
+    if settings.payment_provider != "azampay":
+        return "sandbox", None, None
+    if body.payment_method == "cash_delivery":
+        if not settings.cash_on_delivery_enabled:
+            raise HTTPException(status_code=422, detail="Cash on delivery is not available.")
+        return "cash", None, None
+    if body.payment_method != "mobile_money":
+        raise HTTPException(status_code=422, detail="Please choose mobile money or cash on delivery.")
+    if body.mobile_provider not in MNO_PROVIDERS:
+        raise HTTPException(status_code=422, detail="Please choose your mobile-money network.")
+    msisdn = normalize_msisdn(body.mobile_number)
+    if msisdn is None:
+        raise HTTPException(status_code=422, detail="Enter a valid Tanzanian mobile number, for example 0712 345 678.")
+    return "online", msisdn, body.mobile_provider
+
+
+@router.post("", status_code=201,
+             dependencies=[Depends(rate_limited("checkout", settings.rate_limit_checkout_per_minute))])
 def place_order(body: CheckoutIn, user: dict = Depends(get_current_user),
                 conn: PgConnection = Depends(get_db)):
+    # Hand back stock held by abandoned payments before checking availability.
+    expire_stale_intents(conn)
+
+    # One checkout at a time per customer. A double-click or a retry while the
+    # first request is still running waits here, then finds the cart empty,
+    # instead of creating a second set of orders and a second payment prompt.
+    conn.execute("SELECT pg_advisory_xact_lock(hashtext(?))", (f"checkout:{user['id']}",))
+
     items = cart_items(conn, user["id"])
     if not items:
         raise HTTPException(status_code=400, detail="Your cart is empty.")
     if not body.shipping_street.strip() or not body.shipping_city.strip():
         raise HTTPException(status_code=422, detail="Shipping address is required.")
+
+    mode, msisdn, mobile_provider = _validate_payment_choice(body)
+
+    gateway = None
+    if mode != "cash":
+        try:
+            gateway = get_gateway()
+        except PaymentNotConfiguredError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
 
     # Group by vendor -> one order per vendor (real multi-vendor support).
     by_vendor: dict[str, list[dict]] = {}
@@ -100,17 +163,41 @@ def place_order(body: CheckoutIn, user: dict = Depends(get_current_user),
         if product["type"] == "product" and product["stock_quantity"] < it["quantity"]:
             raise HTTPException(status_code=409, detail=f"Only {product['stock_quantity']} of {product['name']} left in stock.")
 
-    gateway = get_gateway()
+    vendor_totals: dict[str, dict] = {}
+    for vendor_id, vitems in by_vendor.items():
+        subtotal = round(sum(i["line_total"] for i in vitems), 2)
+        savings = round(sum(_item_savings(i) for i in vitems), 2)
+        vendor_totals[vendor_id] = compute_order_totals(subtotal, savings)
+
     customer_name = (user.get("first_name") or "") + " " + (user.get("last_name") or "")
     now = utcnow_iso()
-
     created_order_ids: list[str] = []
+    intent_id = None
+    charge_amount = 0
+
+    if mode == "online":
+        charge_amount = whole_tzs(sum(t["total_amount"] for t in vendor_totals.values()))
+        if charge_amount < 1:
+            raise HTTPException(status_code=422, detail="This order has nothing to pay.")
+        if charge_amount > AZAMPAY_MAX_AMOUNT:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Mobile-money payments are limited to TZS {AZAMPAY_MAX_AMOUNT:,}. "
+                       "Please split your order or choose cash on delivery.")
 
     try:
+        if mode == "online":
+            intent_id = new_id("pi")
+            conn.execute(
+                """INSERT INTO payment_intents (id, user_id, provider, channel, msisdn_masked, amount, currency,
+                   status, expires_at, created_at, updated_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                (intent_id, user["id"], gateway.name, mobile_provider, mask_msisdn(msisdn), charge_amount,
+                 settings.currency, "pending", now_ms() + settings.payment_intent_ttl_minutes * 60_000, now, now),
+            )
+
         for vendor_id, vitems in by_vendor.items():
-            subtotal = round(sum(i["line_total"] for i in vitems), 2)
-            savings = round(sum(_item_savings(i) for i in vitems), 2)
-            totals = compute_order_totals(subtotal, savings)
+            totals = vendor_totals[vendor_id]
             vendor = conn.execute("SELECT vp.business_name AS vendor_name FROM users u "
                                   "LEFT JOIN vendor_profiles vp ON vp.user_id = u.id WHERE u.id = ?",
                                   (vendor_id,)).fetchone()
@@ -123,15 +210,16 @@ def place_order(body: CheckoutIn, user: dict = Depends(get_current_user),
                    vendor_name, order_status, payment_status, payment_method, subtotal,
                    tax_amount, shipping_fee, discount_amount, total_amount,
                    shipping_recipient, shipping_street, shipping_city, shipping_state,
-                   shipping_postal, shipping_phone, dropoff_lat, dropoff_lng, created_at, updated_at)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   shipping_postal, shipping_phone, dropoff_lat, dropoff_lng, payment_intent_id,
+                   created_at, updated_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (order_id, order_number, user["id"], customer_name.strip(), vendor_id,
                  vendor_name, "processing", "pending", body.payment_method,
                  totals["subtotal"], totals["tax_amount"], totals["shipping_fee"],
                  totals["discount_amount"],
                  totals["total_amount"], body.shipping_recipient.strip(), body.shipping_street.strip(),
                  body.shipping_city.strip(), body.shipping_state.strip(), body.shipping_postal.strip(),
-                 body.shipping_phone.strip(), body.dropoff_lat, body.dropoff_lng, now, now),
+                 body.shipping_phone.strip(), body.dropoff_lat, body.dropoff_lng, intent_id, now, now),
             )
             for it in vitems:
                 conn.execute(
@@ -145,59 +233,33 @@ def place_order(body: CheckoutIn, user: dict = Depends(get_current_user),
                     conn.execute("UPDATE products SET stock_quantity = stock_quantity - ? WHERE id = ?",
                                  (it["quantity"], it["product_id"]))
 
-            # Charge this order through the configured gateway (sandbox by default).
-            try:
+            payment_id = new_id("pay")
+            if mode == "sandbox":
+                # Local development only: the sandbox gateway "charges" instantly.
                 result = gateway.charge(totals["total_amount"], settings.currency, user, order_number)
                 pay_status, pay_ref = result.status, result.reference
-                gateway_tx, raw_meta = result.gateway_transaction_id, result.raw
-            except PaymentNotConfiguredError as exc:
-                raise HTTPException(status_code=503, detail=str(exc)) from exc
+                gateway_tx, raw_meta, provider_name = result.gateway_transaction_id, result.raw, gateway.name
+            elif mode == "cash":
+                pay_status, pay_ref, gateway_tx, provider_name = "pending", None, None, "cash"
+                raw_meta = {"method": "cash_delivery"}
+            else:
+                pay_status, pay_ref, gateway_tx, provider_name = "pending", intent_id, None, gateway.name
+                raw_meta = {"intent_id": intent_id, "network": mobile_provider}
 
-            payment_id = new_id("pay")
             conn.execute(
                 """INSERT INTO payments (id, order_id, user_id, amount, currency, provider,
                    status, reference, gateway_transaction_id, metadata, created_at, updated_at)
                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (payment_id, order_id, user["id"], totals["total_amount"], settings.currency,
-                 gateway.name, pay_status, pay_ref, gateway_tx, json.dumps(raw_meta), now, now),
+                (payment_id, order_id, user["id"], totals["total_amount"], settings.currency, provider_name,
+                 pay_status, pay_ref, gateway_tx, json.dumps(raw_meta), now, now),
             )
             conn.execute(
                 "UPDATE orders SET payment_status = ?, payment_reference = ? WHERE id = ?",
                 (pay_status, pay_ref, order_id),
             )
-            conn.execute(
-                """INSERT INTO notifications (id, user_id, title, message, is_read, created_at)
-                   VALUES (?,?,?,?,?,?)""",
-                (new_id("notif"), vendor_id, "New Order Received",
-                 f"{customer_name.strip()} placed order {order_number} for TZS {totals['total_amount']:,.0f}.", 0, now),
-            )
-
-            # Create the delivery record and try to auto-assign the nearest
-            # online driver immediately. If none is available right now, it
-            # is left 'pending_assignment' for the driver self-claim pool.
-            vendor_loc = conn.execute(
-                "SELECT pickup_lat, pickup_lng FROM vendor_profiles WHERE user_id = ?",
-                (vendor_id,)).fetchone()
-            pickup_lat = vendor_loc["pickup_lat"] if vendor_loc else None
-            pickup_lng = vendor_loc["pickup_lng"] if vendor_loc else None
-            delivery_id = new_id("dlv")
-            driver_id = find_nearest_available_driver(conn, pickup_lat, pickup_lng)
-            delivery_status = "assigned" if driver_id else "pending_assignment"
-            conn.execute(
-                """INSERT INTO deliveries (id, order_id, driver_id, status, pickup_lat, pickup_lng,
-                   dropoff_lat, dropoff_lng, delivery_fee, assigned_at, created_at, updated_at)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (delivery_id, order_id, driver_id, delivery_status, pickup_lat, pickup_lng,
-                 body.dropoff_lat, body.dropoff_lng, totals["shipping_fee"],
-                 now if driver_id else None, now, now),
-            )
-            if driver_id:
-                conn.execute(
-                    """INSERT INTO notifications (id, user_id, title, message, is_read, created_at)
-                       VALUES (?,?,?,?,?,?)""",
-                    (new_id("notif"), driver_id, "New Delivery Assigned",
-                     f"You've been assigned to deliver order {order_number}.", 0, now),
-                )
+            if mode != "online":
+                # Confirmed now (sandbox paid, or cash on delivery): notify the vendor and dispatch.
+                finalize_new_order(conn, order_id, now)
 
             created_order_ids.append(order_id)
 
@@ -220,18 +282,27 @@ def place_order(body: CheckoutIn, user: dict = Depends(get_current_user),
         raise
     except Exception as exc:
         conn.rollback()
-        raise HTTPException(status_code=500, detail="Checkout failed: " + str(exc)) from exc
+        logger.exception("Checkout failed for user %s", user["id"])
+        raise HTTPException(status_code=500, detail="Checkout failed. Please try again.") from exc
 
-    final_orders = []
-    for oid in created_order_ids:
-        order = row_to_dict(conn.execute("SELECT * FROM orders WHERE id = ?", (oid,)).fetchone())
-        order["items"] = [dict(r) for r in conn.execute(
-            "SELECT * FROM order_items WHERE order_id = ?", (oid,)).fetchall()]
-        order["payment"] = serialize_payment(dict(conn.execute(
-            "SELECT * FROM payments WHERE order_id = ?", (oid,)).fetchone()))
-        delivery = conn.execute("SELECT * FROM deliveries WHERE order_id = ?", (oid,)).fetchone()
-        order["delivery"] = dict(delivery) if delivery else None
-        final_orders.append(order)
+    payment_info: dict = {"status": "pending" if mode != "sandbox" else "paid", "provider": gateway.name if gateway else "cash"}
+    if mode == "online":
+        # Orders are committed and awaiting payment. Now send the payment prompt.
+        # This happens after the commit so a crash can never charge someone for
+        # an order that does not exist.
+        try:
+            send_payment_prompt(conn, gateway, intent_id, charge_amount, msisdn, mobile_provider)
+        except PaymentGatewayError as exc:
+            raise HTTPException(status_code=502, detail=exc.user_message) from exc
+        payment_info.update({
+            "intentId": intent_id,
+            "network": mobile_provider,
+            "phone": mask_msisdn(msisdn),
+            "amount": charge_amount,
+            "expiresInSeconds": settings.payment_intent_ttl_minutes * 60,
+        })
 
-    return {"orders": final_orders, "sandboxMode": gateway.name == "sandbox",
-            "gatewayNote": "Test/demo transaction - no real money moved." if gateway.name == "sandbox" else None}
+    final_orders = [load_order_bundle(conn, oid) for oid in created_order_ids]
+    test_mode = is_test_mode()
+    return {"orders": final_orders, "sandboxMode": test_mode, "payment": payment_info,
+            "gatewayNote": "Test/demo transaction - no real money moved." if test_mode else None}

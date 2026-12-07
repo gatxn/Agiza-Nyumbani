@@ -5,11 +5,16 @@ JSON API under /api/*. Replaces run.py's ad-hoc http.server in production.
 """
 
 import logging
+import sys
 from pathlib import Path
 from typing import Callable
 
+import psycopg
 from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
+from psycopg_pool import PoolTimeout
 from fastapi.routing import APIRoute
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -29,9 +34,11 @@ from .routers import (
     delivery,
     notifications,
     orders,
+    payments,
     vendor,
 )
 
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("agiza_nyumbani")
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
@@ -54,7 +61,7 @@ def create_app() -> FastAPI:
     # ------------------------------------------------------------------ routers
     for module in (
         config_router, auth, bootstrap, catalog, cart, checkout, orders,
-        bookings, vendor, admin, notifications, delivery,
+        bookings, vendor, admin, notifications, delivery, payments,
     ):
         app.include_router(module.router)
 
@@ -103,6 +110,29 @@ def create_app() -> FastAPI:
             return JSONResponse(status_code=exc.status_code, content={"detail": str(exc.detail)})
         return JSONResponse(status_code=exc.status_code, content={"detail": str(exc.detail)})
 
+    @app.exception_handler(RequestValidationError)
+    async def validation_exc_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
+        # Pydantic's error list stays available under "errors" for API
+        # clients; "detail" becomes one readable sentence for people (the
+        # browser shows it in a toast instead of raw JSON).
+        errors = jsonable_encoder(exc.errors())
+        messages = []
+        for err in errors[:3]:
+            field = ".".join(str(p) for p in err.get("loc", ()) if p not in ("body", "query", "path"))
+            messages.append(f"{field}: {err.get('msg', 'invalid value')}" if field else err.get("msg", "invalid value"))
+        detail = "Invalid input — " + "; ".join(messages) if messages else "Invalid input."
+        return JSONResponse(status_code=422, content={"detail": detail, "errors": errors})
+
+    @app.exception_handler(psycopg.OperationalError)
+    @app.exception_handler(PoolTimeout)
+    async def database_unavailable_handler(request: Request, exc: Exception) -> JSONResponse:
+        # The database component failed (unreachable host, dropped connection,
+        # no free pooled connection in time). Report it as a temporary outage,
+        # not as a bug, so clients know retrying later is the right move.
+        logger.error("Database unavailable on %s %s: %s", request.method, request.url.path, exc)
+        return JSONResponse(status_code=503, headers={"Retry-After": "30"},
+                            content={"detail": "The database is temporarily unavailable. Please try again shortly."})
+
     @app.exception_handler(Exception)
     async def generic_exc_handler(request: Request, exc: Exception) -> JSONResponse:
         if request.url.path.startswith("/api/"):
@@ -139,5 +169,34 @@ def init_database() -> None:
 if __name__ == "__main__":
     import uvicorn
 
-    init_database()
+    logger.info("CORS allowed origins: %s", settings.cors_origins)
+    if not settings.cookie_secure and not settings.debug:
+        logger.warning(
+            "COOKIE_SECURE is not enabled while DEBUG=0 — this looks like a production run. "
+            "Session cookies will be sent without the Secure flag. Set COOKIE_SECURE=1."
+        )
+
+    if settings.payment_provider == "azampay":
+        from .payments import azampay_missing_settings
+
+        missing = azampay_missing_settings()
+        if missing:
+            logger.error("PAYMENT_PROVIDER=azampay but these are missing: %s. Online checkout will refuse "
+                         "until they are set.", ", ".join(missing))
+        logger.info("Payments: AzamPay (%s environment). Register this callback URL with AzamPay: %s/api/payments/azampay/callback",
+                    settings.azampay_env, settings.public_base_url or "https://<your-domain>")
+        if not settings.azampay_callback_password:
+            logger.info("AZAMPAY_CALLBACK_PASSWORD is not set, so callbacks are verified by RSA signature only.")
+    elif not settings.debug:
+        logger.warning(
+            "PAYMENT_PROVIDER is %r while DEBUG=0, which looks like a real deployment. In this mode every order "
+            "is marked paid instantly and NO real money is collected. Set PAYMENT_PROVIDER=azampay.",
+            settings.payment_provider)
+
+    try:
+        init_database()
+    except (psycopg.OperationalError, RuntimeError) as exc:
+        logger.error("Cannot start: the database could not be prepared (%s). Check DATABASE_URL in .env and that "
+                     "the Postgres server (e.g. your Supabase project) is running, then start again.", exc)
+        sys.exit(1)
     uvicorn.run("server.main:app", host=settings.host, port=settings.port, reload=False)

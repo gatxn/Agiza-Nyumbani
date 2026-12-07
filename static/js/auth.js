@@ -223,6 +223,29 @@ export async function resendOtp(email) {
   }
 }
 
+// ---- Password reset ----------------------------------------------------------
+// The backend always returns the same generic {ok:true} for forgotPassword,
+// whether or not the email exists — never branch UI flow on its outcome.
+
+export async function forgotPassword(email) {
+  try {
+    await api.auth.forgotPassword((email || '').trim().toLowerCase());
+  } catch (e) {
+    throw new Error('ERR_RESET_REQUEST_FAILED'); // network/5xx only
+  }
+}
+
+export async function resetPassword(email, code, newPassword) {
+  if (!/^[0-9]{6}$/.test(code)) throw new Error('ERR_OTP_INVALID_FORMAT');
+  if (!newPassword || newPassword.length < 8) throw new Error('ERR_WEAK_PASSWORD');
+  try {
+    await api.auth.resetPassword({ email: (email || '').trim().toLowerCase(), code, new_password: newPassword });
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 429) throw new Error('ERR_OTP_RATE_LIMITED');
+    throw new Error('ERR_RESET_INVALID_CODE');
+  }
+}
+
 // ---- Authentication ----------------------------------------------------------
 
 export async function authenticate(identifier, password, remember = false) {

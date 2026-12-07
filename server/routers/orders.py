@@ -1,8 +1,11 @@
 """Orders: customer views own orders only (IDOR-safe), cancel flow."""
 
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, HTTPException
 
-from ..db import PgConnection, row_to_dict, utcnow_iso
+from ..db import PgConnection, new_id, row_to_dict, utcnow_iso
+from ..payment_flow import expire_stale_intents
 from ..security import get_current_user, get_db
 
 router = APIRouter(prefix="/api/orders", tags=["orders"])
@@ -31,6 +34,7 @@ def _order_detail(conn: PgConnection, order_id: str, viewer: dict,
 
 @router.get("")
 def my_orders(user: dict = Depends(get_current_user), conn: PgConnection = Depends(get_db)):
+    expire_stale_intents(conn)
     rows = conn.execute(
         "SELECT * FROM orders WHERE customer_id = ? ORDER BY created_at DESC", (user["id"],)
     ).fetchall()
@@ -66,6 +70,21 @@ def cancel_order(order_id: str, user: dict = Depends(get_current_user),
         raise HTTPException(status_code=409, detail="This order cannot be cancelled.")
     if order["payment_status"] == "paid":
         raise HTTPException(status_code=409, detail="Paid orders cannot be cancelled from here. Contact support.")
+    if order.get("payment_intent_id"):
+        intent = conn.execute("SELECT status FROM payment_intents WHERE id = ?",
+                              (order["payment_intent_id"],)).fetchone()
+        if intent and intent["status"] == "pending":
+            raise HTTPException(
+                status_code=409,
+                detail="Payment for this order is still in progress. Cancel it from the payment screen or wait for it to expire.")
+
+    delivery = row_to_dict(conn.execute("SELECT * FROM deliveries WHERE order_id = ?", (order_id,)).fetchone())
+    if delivery and delivery["status"] != "pending_assignment":
+        raise HTTPException(status_code=409, detail="This order cannot be cancelled because delivery has already begun.")
+
+    placed_at = datetime.fromisoformat(order["created_at"])
+    if (datetime.now(timezone.utc) - placed_at).total_seconds() > 300:
+        raise HTTPException(status_code=409, detail="Orders can only be cancelled within 5 minutes of placing them.")
 
     now = utcnow_iso()
     conn.execute("UPDATE orders SET order_status = 'cancelled', updated_at = ? WHERE id = ?",
@@ -77,5 +96,14 @@ def cancel_order(order_id: str, user: dict = Depends(get_current_user),
         "WHERE id IN (SELECT product_id FROM order_items WHERE order_id = ?)",
         (order_id, order_id),
     )
+    if delivery:
+        conn.execute("UPDATE deliveries SET status = 'cancelled', updated_at = ? WHERE id = ?", (now, delivery["id"]))
+        if delivery["driver_id"]:
+            conn.execute(
+                "INSERT INTO notifications (id, user_id, title, message, is_read, created_at) VALUES (?,?,?,?,?,?)",
+                (new_id("notif"), delivery["driver_id"], "Delivery cancelled",
+                 f"Order {order['order_number']} was cancelled by the customer and no longer needs delivery.",
+                 False, now),
+            )
     conn.commit()
     return {"ok": True}

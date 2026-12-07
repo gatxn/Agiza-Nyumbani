@@ -52,6 +52,16 @@ class ResendOtpIn(BaseModel):
     email: str = Field(min_length=3, max_length=120)
 
 
+class ForgotPasswordIn(BaseModel):
+    email: str = Field(min_length=3, max_length=120)
+
+
+class ResetPasswordIn(BaseModel):
+    email: str = Field(min_length=3, max_length=120)
+    code: str = Field(min_length=6, max_length=6, pattern="^[0-9]{6}$")
+    new_password: str = Field(min_length=8, max_length=128)
+
+
 class ProfileUpdateIn(BaseModel):
     first_name: Optional[str] = Field(default=None, max_length=60)
     last_name: Optional[str] = Field(default=None, max_length=60)
@@ -83,7 +93,10 @@ class CheckoutIn(BaseModel):
     shipping_state: str = Field(max_length=80, default="")
     shipping_postal: str = Field(max_length=20, default="")
     shipping_phone: str = Field(default="", max_length=30)
-    payment_method: str = Field(default="card")
+    payment_method: str = Field(default="card", max_length=30)
+    # Only used for online mobile-money payment (PAYMENT_PROVIDER=azampay).
+    mobile_provider: Optional[str] = Field(default=None, max_length=20)
+    mobile_number: Optional[str] = Field(default=None, max_length=30)
     save_address: bool = False
     dropoff_lat: Optional[float] = Field(default=None, ge=-90, le=90)
     dropoff_lng: Optional[float] = Field(default=None, ge=-180, le=180)
@@ -123,6 +136,11 @@ class BookingIn(BaseModel):
     customer_phone: str = Field(default="", max_length=30)
     special_requirements: str = Field(default="", max_length=2000)
     payment_option: str = Field(default="pay_later", pattern="^(pay_now|pay_later)$")
+
+
+class BookingPayIn(BaseModel):
+    mobile_provider: Optional[str] = Field(default=None, max_length=20)
+    mobile_number: Optional[str] = Field(default=None, max_length=30)
 
 
 class BookingStatusIn(BaseModel):

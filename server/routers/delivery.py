@@ -7,11 +7,14 @@ db.find_nearest_available_driver. The /available + /claim endpoints here are
 the fallback path for when no driver was online at that moment.
 """
 
+import logging
+
 import psycopg
 from fastapi import APIRouter, Depends, HTTPException
 
 from ..db import PgConnection, new_id, now_ms, row_to_dict, utcnow_iso
 from ..email_service import EmailSendError, send_otp_email
+from ..payment_flow import mark_cod_paid_if_due
 from ..schemas import DeliveryStatusIn, DriverProfileIn, DriverRegisterIn
 from ..security import (
     create_email_otp,
@@ -23,6 +26,7 @@ from ..security import (
 )
 
 router = APIRouter(prefix="/api/delivery", tags=["delivery"])
+logger = logging.getLogger("agiza_nyumbani.delivery")
 
 
 @router.post("/register", status_code=201)
@@ -64,7 +68,7 @@ def register_driver(body: DriverRegisterIn, conn: PgConnection = Depends(get_db)
     try:
         send_otp_email(email, body.first_name, code)
     except EmailSendError as exc:
-        print(f"[delivery.register_driver] Failed to send OTP email to {email}: {exc}")
+        logger.warning("Driver register: failed to send OTP email to %s: %s", email, exc)
 
     return {"pending_verification": True, "email": email}
 
@@ -171,6 +175,7 @@ def update_delivery_status(delivery_id: str, body: DeliveryStatusIn,
             "UPDATE driver_profiles SET total_deliveries = total_deliveries + 1 WHERE user_id = ?",
             (user["id"],),
         )
+        mark_cod_paid_if_due(conn, delivery["order_id"], now)
 
     order = row_to_dict(conn.execute("SELECT customer_id, order_number FROM orders WHERE id = ?",
                                       (delivery["order_id"],)).fetchone())

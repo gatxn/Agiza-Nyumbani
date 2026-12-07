@@ -8,7 +8,7 @@
 # else to the static site. The database stays external on Supabase — only
 # DATABASE_URL changes if you ever move hosts again.
 #
-# Secrets (DATABASE_URL, COOKIE_SECRET, RESEND_API_KEY) are declared below
+# Secrets (DATABASE_URL, COOKIE_SECRET, RESEND_API_KEY, AZAMPAY_*) are declared below
 # with no `value`, so nothing sensitive is ever committed here. Fill each in
 # via the App Platform console after applying this spec (Settings -> App
 # Spec, or the service's Environment Variables screen) — DigitalOcean stores
@@ -66,6 +66,34 @@ services:
         type: SECRET
         scope: RUN_AND_BUILD_TIME
       - key: RESEND_API_KEY
+        type: SECRET
+        scope: RUN_AND_BUILD_TIME
+      # --- Online payments (AzamPay, real money). Fill the SECRET ones in the console. ---
+      - key: PAYMENT_PROVIDER
+        value: "azampay"
+        scope: RUN_AND_BUILD_TIME
+      - key: AZAMPAY_ENV
+        value: "production"
+        scope: RUN_AND_BUILD_TIME
+      - key: PUBLIC_BASE_URL
+        value: "https://agizanyumbani.com"
+        scope: RUN_AND_BUILD_TIME
+      - key: PAYMENT_INTENT_TTL_MINUTES
+        value: "15"
+        scope: RUN_AND_BUILD_TIME
+      - key: AZAMPAY_APP_NAME
+        type: SECRET
+        scope: RUN_AND_BUILD_TIME
+      - key: AZAMPAY_CLIENT_ID
+        type: SECRET
+        scope: RUN_AND_BUILD_TIME
+      - key: AZAMPAY_CLIENT_SECRET
+        type: SECRET
+        scope: RUN_AND_BUILD_TIME
+      - key: AZAMPAY_API_KEY
+        type: SECRET
+        scope: RUN_AND_BUILD_TIME
+      - key: AZAMPAY_CALLBACK_PASSWORD
         type: SECRET
         scope: RUN_AND_BUILD_TIME
 

@@ -18,6 +18,7 @@ import { registerDriver } from '../auth.js';
 import { openOtpVerificationModal } from './auth-modal.js';
 import { getCurrentPosition } from '../geolocation.js';
 import { initPasswordToggles } from '../password-toggle.js';
+import { openPromptDialog, attachModalA11y, setButtonLoading } from '../ui-helpers.js';
 
 const ACTIVE_STATUSES = ['assigned', 'picked_up', 'in_transit'];
 
@@ -491,7 +492,7 @@ function attachDeliveryPortalEvents(container) {
     btnToggleOnline.addEventListener('click', async () => {
       const profile = driverData.profile || {};
       const goingOnline = !profile.is_online;
-      btnToggleOnline.disabled = true;
+      setButtonLoading(btnToggleOnline, true, goingOnline ? t('common.locating') : t('common.saving'));
       try {
         if (goingOnline) {
           const coords = await getCurrentPosition();
@@ -503,7 +504,7 @@ function attachDeliveryPortalEvents(container) {
         renderDeliveryPortal(container);
       } catch (err) {
         showToast(t('toast.locationFailed'), err.message || err.detail || '', 'error');
-        btnToggleOnline.disabled = false;
+        setButtonLoading(btnToggleOnline, false);
       }
     });
   }
@@ -511,7 +512,7 @@ function attachDeliveryPortalEvents(container) {
   const btnUpdateLocation = container.querySelector('#btn-driver-update-location');
   if (btnUpdateLocation) {
     btnUpdateLocation.addEventListener('click', async () => {
-      btnUpdateLocation.disabled = true;
+      setButtonLoading(btnUpdateLocation, true, t('common.locating'));
       try {
         const coords = await getCurrentPosition();
         await api.delivery.updateProfile({ current_lat: coords.lat, current_lng: coords.lng });
@@ -520,7 +521,7 @@ function attachDeliveryPortalEvents(container) {
         renderDeliveryPortal(container);
       } catch (err) {
         showToast(t('toast.locationFailed'), err.message || '', 'error');
-        btnUpdateLocation.disabled = false;
+        setButtonLoading(btnUpdateLocation, false);
       }
     });
   }
@@ -548,7 +549,13 @@ function attachDeliveryPortalEvents(container) {
   };
 
   window.marketplaceDriverReportFailed = async (deliveryId) => {
-    const reason = prompt(t('driver.failedReasonPrompt'), '');
+    const result = await openPromptDialog({
+      title: t('driver.reportFailedTitle'),
+      fields: [{ id: 'reason', label: t('driver.failedReasonPrompt') }],
+      confirmLabel: t('driver.reportFailed'),
+      danger: true,
+    });
+    const reason = result?.reason;
     if (!reason) return;
     try {
       await api.delivery.updateStatus(deliveryId, { status: 'failed', failure_reason: reason });
@@ -594,7 +601,21 @@ function coordText(lat, lng) {
 // duplicating it.
 // ---------------------------------------------------------------------------
 
+let driverRegisterA11yCleanup = null;
+
+function closeDriverRegisterModal() {
+  const modalBackdrop = document.getElementById('modal-driver-register');
+  if (modalBackdrop) {
+    modalBackdrop.classList.remove('active');
+    if (!document.querySelector('.modal-backdrop.active, .drawer-backdrop.active')) {
+      document.body.style.overflow = '';
+    }
+  }
+  if (driverRegisterA11yCleanup) { driverRegisterA11yCleanup(); driverRegisterA11yCleanup = null; }
+}
+
 window.marketplaceOpenDriverRegister = () => {
+  const triggerEl = document.activeElement;
   let modalBackdrop = document.getElementById('modal-driver-register');
   if (!modalBackdrop) {
     modalBackdrop = document.createElement('div');
@@ -685,15 +706,9 @@ window.marketplaceOpenDriverRegister = () => {
     </div>
   `;
 
-  modalBackdrop.querySelector('#btn-close-driver-register').addEventListener('click', () => {
-    modalBackdrop.classList.remove('active');
-    document.body.style.overflow = '';
-  });
+  modalBackdrop.querySelector('#btn-close-driver-register').addEventListener('click', closeDriverRegisterModal);
   modalBackdrop.addEventListener('click', (e) => {
-    if (e.target === modalBackdrop) {
-      modalBackdrop.classList.remove('active');
-      document.body.style.overflow = '';
-    }
+    if (e.target === modalBackdrop) closeDriverRegisterModal();
   });
   initPasswordToggles(modalBackdrop);
 
@@ -712,15 +727,11 @@ window.marketplaceOpenDriverRegister = () => {
       idDocument: document.getElementById('dreg-id-doc')?.value.trim() || '',
     };
 
-    if (btn) {
-      btn.disabled = true;
-      btn.innerHTML = t('auth.creatingAccount');
-    }
+    setButtonLoading(btn, true, t('auth.creatingAccount'));
 
     try {
       const result = await registerDriver(fields);
-      modalBackdrop.classList.remove('active');
-      document.body.style.overflow = '';
+      closeDriverRegisterModal();
       openOtpVerificationModal(result.email);
       showToast(t('toast.otpSent'), t('toast.otpSentMsg', { email: result.email }), 'info');
     } catch (err) {
@@ -747,15 +758,13 @@ window.marketplaceOpenDriverRegister = () => {
       };
       const [titleKey, msgKey] = map[err.message] || ['toast.registrationFailed', 'toast.registrationFailedMsg'];
       showToast(t(titleKey), t(msgKey), 'error');
-      if (btn) {
-        btn.disabled = false;
-        btn.innerHTML = t('driver.submitApplication');
-      }
+      setButtonLoading(btn, false);
     }
   };
 
   modalBackdrop.classList.add('active');
   document.body.style.overflow = 'hidden';
+  driverRegisterA11yCleanup = attachModalA11y(modalBackdrop, { closeFn: closeDriverRegisterModal, triggerEl });
 };
 
 function escapeHtml(str) {

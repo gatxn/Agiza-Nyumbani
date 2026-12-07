@@ -268,3 +268,16 @@ def update_category(category_id: str, body: CategoryIn, user: dict = Depends(req
                  (body.name, body.slug, body.icon, category_id))
     conn.commit()
     return {"category": row_to_dict(conn.execute("SELECT * FROM categories WHERE id = ?", (category_id,)).fetchone())}
+
+
+@router.delete("/categories/{category_id}")
+def delete_category(category_id: str, user: dict = Depends(require_admin), conn: PgConnection = Depends(get_db)):
+    row = conn.execute("SELECT 1 FROM categories WHERE id = ?", (category_id,)).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Category not found.")
+    count = conn.execute("SELECT COUNT(*) AS c FROM products WHERE category_id = ?", (category_id,)).fetchone()["c"]
+    if count > 0:
+        raise HTTPException(status_code=409, detail=f"Cannot delete: {count} product(s) still use this category.")
+    conn.execute("DELETE FROM categories WHERE id = ?", (category_id,))
+    conn.commit()
+    return {"ok": True}

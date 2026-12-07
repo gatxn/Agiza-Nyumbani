@@ -10,6 +10,7 @@ import json
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 
 from ..db import PgConnection, discounted_price, new_id, row_to_dict, utcnow_iso, vendor_category_ids, vendor_category_names
+from ..payment_flow import cancel_pending_booking_payments, flag_cancelled_paid_booking, mark_cod_paid_if_due
 from ..schemas import (
     BookingStatusIn,
     OrderStatusIn,
@@ -19,6 +20,10 @@ from ..schemas import (
 from ..security import get_current_user, get_db, require_approved_vendor, require_vendor_or_admin
 
 router = APIRouter(prefix="/api/vendor", tags=["vendor"])
+
+# An online order whose payment has not been confirmed yet must not be visible
+# to, or fulfilled by, the vendor. Only paid online orders (and cash on delivery) count.
+_VENDOR_VISIBLE = "NOT (payment_intent_id IS NOT NULL AND payment_status <> 'paid')"
 
 
 def _profile_for_user(conn: PgConnection, user_id: str) -> dict | None:
@@ -359,6 +364,8 @@ def update_booking(booking_id: str, body: BookingStatusIn,
         conn.execute("UPDATE bookings SET status = 'declined', decline_reason = ?, updated_at = ? WHERE id = ?",
                      (body.decline_reason or "Vendor unavailable", now, booking_id))
     elif body.status == "cancelled":
+        cancel_pending_booking_payments(conn, booking_id)
+        flag_cancelled_paid_booking(conn, booking, now)
         conn.execute("UPDATE bookings SET status = 'cancelled', updated_at = ? WHERE id = ?",
                      (now, booking_id))
     conn.execute(
@@ -407,7 +414,7 @@ def reschedule_booking(booking_id: str, new_date: str, new_slot: str,
 @router.get("/orders")
 def vendor_orders(user: dict = Depends(require_approved_vendor),
                   conn: PgConnection = Depends(get_db)):
-    rows = conn.execute("SELECT * FROM orders WHERE vendor_id = ? ORDER BY created_at DESC",
+    rows = conn.execute(f"SELECT * FROM orders WHERE vendor_id = ? AND {_VENDOR_VISIBLE} ORDER BY created_at DESC",
                         (user["id"],)).fetchall()
     orders = []
     for r in rows:
@@ -428,9 +435,13 @@ def update_order_status(order_id: str, body: OrderStatusIn,
         raise HTTPException(status_code=404, detail="Order not found.")
     if order["order_status"] == "cancelled":
         raise HTTPException(status_code=409, detail="Cancelled orders cannot be updated.")
+    if order.get("payment_intent_id") and order["payment_status"] != "paid":
+        raise HTTPException(status_code=409, detail="This order is still awaiting payment.")
     now = utcnow_iso()
     conn.execute("UPDATE orders SET order_status = ?, updated_at = ? WHERE id = ?",
                  (body.status, now, order_id))
+    if body.status == "delivered":
+        mark_cod_paid_if_due(conn, order_id, now)
     if body.status == "cancelled" and order["payment_status"] == "paid":
         # Refund ledger entry.
         conn.execute("UPDATE payments SET status = 'refunded', updated_at = ? WHERE order_id = ?",
@@ -451,12 +462,13 @@ def vendor_stats(user: dict = Depends(require_approved_vendor),
     """Real aggregates from live data (no fabricated numbers)."""
     now = utcnow_iso()
     products = conn.execute("SELECT COUNT(*) c FROM products WHERE vendor_id = ?", (user["id"],)).fetchone()["c"]
-    orders = conn.execute("SELECT COUNT(*) c FROM orders WHERE vendor_id = ?", (user["id"],)).fetchone()["c"]
+    orders = conn.execute(f"SELECT COUNT(*) c FROM orders WHERE vendor_id = ? AND {_VENDOR_VISIBLE}",
+                          (user["id"],)).fetchone()["c"]
     revenue = conn.execute(
         "SELECT COALESCE(SUM(total_amount),0) s FROM orders WHERE vendor_id = ? AND payment_status = 'paid' "
         "AND order_status != 'cancelled'", (user["id"],)).fetchone()["s"]
     pending_orders = conn.execute(
-        "SELECT COUNT(*) c FROM orders WHERE vendor_id = ? AND order_status = 'processing'",
+        f"SELECT COUNT(*) c FROM orders WHERE vendor_id = ? AND order_status = 'processing' AND {_VENDOR_VISIBLE}",
         (user["id"],)).fetchone()["c"]
     bookings = conn.execute("SELECT COUNT(*) c FROM bookings WHERE vendor_id = ? AND status = 'pending'",
                             (user["id"],)).fetchone()["c"]

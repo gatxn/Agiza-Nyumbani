@@ -79,6 +79,11 @@ def delete_session(conn: PgConnection, token: str | None) -> None:
         conn.commit()
 
 
+def delete_all_sessions_for_user(conn: PgConnection, user_id: str) -> None:
+    conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+    conn.commit()
+
+
 def sweep_expired_sessions(conn: PgConnection) -> None:
     conn.execute("DELETE FROM sessions WHERE expires_at <= ?", (now_ms(),))
     conn.commit()
@@ -122,6 +127,39 @@ def record_login_failure(conn: PgConnection, identifier: str) -> None:
 def clear_login_failures(conn: PgConnection, identifier: str) -> None:
     conn.execute("DELETE FROM login_attempts WHERE identifier = ?", (identifier.lower(),))
     conn.commit()
+
+
+# ---------------------------------------------------------------------------
+# Generic rate limiting (persisted, mirrors the login-lockout pattern above)
+# ---------------------------------------------------------------------------
+
+def _client_ip(request: Request) -> str:
+    xff = request.headers.get("x-forwarded-for")
+    if xff:
+        return xff.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
+def enforce_rate_limit(conn: PgConnection, identifier: str, endpoint: str, limit: int, window_seconds: int = 60) -> None:
+    now = now_ms()
+    window_start = now - window_seconds * 1000
+    count = conn.execute(
+        "SELECT COUNT(*) AS c FROM rate_limit_hits WHERE identifier = ? AND endpoint = ? AND hit_at > ?",
+        (identifier, endpoint, window_start),
+    ).fetchone()["c"]
+    if count >= limit:
+        raise HTTPException(status_code=429, detail="Too many requests. Please slow down and try again shortly.")
+    conn.execute("INSERT INTO rate_limit_hits (identifier, endpoint, hit_at) VALUES (?,?,?)",
+                 (identifier, endpoint, now))
+    conn.execute("DELETE FROM rate_limit_hits WHERE identifier = ? AND endpoint = ? AND hit_at <= ?",
+                 (identifier, endpoint, window_start))
+    conn.commit()
+
+
+def rate_limited(endpoint: str, limit: int, window_seconds: int = 60):
+    def _dep(request: Request, conn: PgConnection = Depends(get_db)) -> None:
+        enforce_rate_limit(conn, _client_ip(request), endpoint, limit, window_seconds)
+    return _dep
 
 
 # ---------------------------------------------------------------------------

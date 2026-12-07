@@ -3,8 +3,8 @@
  * here. Sessions are server-side (HttpOnly cookie); this wrapper sends
  * credentials by default and normalizes failures into `ApiError` objects.
  *
- * The backend is the single source of truth: totals, authz, stock, promo
- * codes, payment status and booking state are all computed server-side.
+ * The backend is the single source of truth: totals, authz, stock,
+ * payment status and booking state are all computed server-side.
  */
 
 export class ApiError extends Error {
@@ -75,6 +75,8 @@ export const api = {
     register: (data) => request('POST', `${BASE}/auth/register`, data),
     verifyOtp: (email, code) => request('POST', `${BASE}/auth/verify-otp`, { email, code }),
     resendOtp: (email) => request('POST', `${BASE}/auth/resend-otp`, { email }),
+    forgotPassword: (email) => request('POST', `${BASE}/auth/forgot-password`, { email }),
+    resetPassword: (data) => request('POST', `${BASE}/auth/reset-password`, data),
     login: (data) => request('POST', `${BASE}/auth/login`, data),
     logout: () => request('POST', `${BASE}/auth/logout`),
     google: (credential) => request('POST', `${BASE}/auth/google`, { credential }),
@@ -105,6 +107,12 @@ export const api = {
     placeOrder: (data) => request('POST', `${BASE}/checkout`, data),
   },
 
+  // Online payments (mobile money) -------------------------------------------
+  payments: {
+    intent: (intentId) => request('GET', `${BASE}/payments/intents/${encodeURIComponent(intentId)}`),
+    cancelIntent: (intentId) => request('POST', `${BASE}/payments/intents/${encodeURIComponent(intentId)}/cancel`),
+  },
+
   // Orders (customer) ------------------------------------------------------
   orders: {
     list: () => request('GET', `${BASE}/orders`),
@@ -117,6 +125,7 @@ export const api = {
     list: () => request('GET', `${BASE}/bookings`),
     create: (data) => request('POST', `${BASE}/bookings`, data),
     cancel: (bookingId) => request('POST', `${BASE}/bookings/${bookingId}/cancel`),
+    pay: (bookingId, data) => request('POST', `${BASE}/bookings/${bookingId}/pay`, data || {}),
   },
 
   // Vendor hub -------------------------------------------------------------
@@ -161,6 +170,7 @@ export const api = {
     categories: () => request('GET', `${BASE}/admin/categories`),
     createCategory: (data) => request('POST', `${BASE}/admin/categories`, data),
     updateCategory: (categoryId, data) => request('PATCH', `${BASE}/admin/categories/${categoryId}`, data),
+    deleteCategory: (categoryId) => request('DELETE', `${BASE}/admin/categories/${categoryId}`),
   },
 
   // Delivery driver hub ------------------------------------------------------

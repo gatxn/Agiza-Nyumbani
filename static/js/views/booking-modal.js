@@ -8,6 +8,7 @@ import { t, weekdayLabels } from '../i18n.js';
 import { showToast } from '../app.js';
 import { formatMoney } from '../currency.js';
 import { api, ApiError } from '../api.js';
+import { setButtonLoading } from '../ui-helpers.js';
 
 let bookingService = null;
 let currentStep = 1; // 1: Date & Time, 2: Requirements & Confirmation, 3: Success
@@ -348,10 +349,7 @@ function attachBookingEvents(container, service) {
       const paymentOption = container.querySelector('input[name="booking-payment"]:checked')?.value || 'pay_later';
 
       const btn = btnStep2Confirm;
-      if (btn) {
-        btn.disabled = true;
-        btn.textContent = t('booking.submitting');
-      }
+      setButtonLoading(btn, true, t('booking.submitting'));
 
       try {
         const res = await api.bookings.create({
@@ -368,10 +366,7 @@ function attachBookingEvents(container, service) {
         renderBookingWizard(container);
       } catch (err) {
         showToast(t('toast.bookingFailed'), err.detail || err.message || '', 'error');
-        if (btn) {
-          btn.disabled = false;
-          btn.textContent = t('booking.confirmAppointment', { amount: formatMoney(service.price) });
-        }
+        setButtonLoading(btn, false);
       }
     });
   }

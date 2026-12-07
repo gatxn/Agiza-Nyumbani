@@ -5,11 +5,33 @@ only the vendor can move it to `confirmed` or `declined`; the customer can
 cancel their own pending/confirmed booking. No auto-confirmation anywhere.
 """
 
+import json
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException
 
-from ..db import PgConnection, new_id, row_to_dict, utcnow_iso
-from ..schemas import BookingIn
-from ..security import get_current_user, get_db
+from ..config import settings
+from ..db import PgConnection, new_id, now_ms, row_to_dict, utcnow_iso
+from ..payment_flow import (
+    cancel_pending_booking_payments,
+    expire_stale_intents,
+    flag_cancelled_paid_booking,
+    send_payment_prompt,
+)
+from ..payments import (
+    AZAMPAY_MAX_AMOUNT,
+    MNO_PROVIDERS,
+    PaymentGatewayError,
+    PaymentNotConfiguredError,
+    get_gateway,
+    mask_msisdn,
+    normalize_msisdn,
+    whole_tzs,
+)
+from ..schemas import BookingIn, BookingPayIn
+from ..security import get_current_user, get_db, rate_limited
+
+logger = logging.getLogger("agiza_nyumbani.payments")
 
 router = APIRouter(prefix="/api/bookings", tags=["bookings"])
 
@@ -87,9 +109,94 @@ def cancel_booking(booking_id: str, user: dict = Depends(get_current_user),
         raise HTTPException(status_code=404, detail="Booking not found.")
     if booking["customer_id"] != user["id"]:
         raise HTTPException(status_code=403, detail="You can only cancel your own bookings.")
-    if booking["status"] == "cancelled":
-        raise HTTPException(status_code=409, detail="This booking is already cancelled.")
-    conn.execute("UPDATE bookings SET status = 'cancelled', updated_at = ? WHERE id = ?",
-                 (utcnow_iso(), booking_id))
+    if booking["status"] in ("cancelled", "declined"):
+        raise HTTPException(status_code=409, detail="This booking cannot be cancelled.")
+    now = utcnow_iso()
+    cancel_pending_booking_payments(conn, booking_id)
+    flag_cancelled_paid_booking(conn, booking, now)
+    conn.execute("UPDATE bookings SET status = 'cancelled', updated_at = ? WHERE id = ?", (now, booking_id))
     conn.commit()
     return {"ok": True}
+
+
+@router.post("/{booking_id}/pay",
+             dependencies=[Depends(rate_limited("booking_pay", 10))])
+def pay_booking(booking_id: str, body: BookingPayIn, user: dict = Depends(get_current_user),
+                conn: PgConnection = Depends(get_db)):
+    """Pay for a booking once the vendor has confirmed it. With AzamPay this sends
+    a mobile-money prompt and the booking is marked paid only by the verified
+    callback. Nothing here trusts the browser."""
+    expire_stale_intents(conn)
+    booking = row_to_dict(conn.execute("SELECT * FROM bookings WHERE id = ? FOR UPDATE", (booking_id,)).fetchone())
+    if booking is None:
+        raise HTTPException(status_code=404, detail="Booking not found.")
+    if booking["customer_id"] != user["id"]:
+        raise HTTPException(status_code=403, detail="You can only pay for your own bookings.")
+    if booking["status"] != "confirmed":
+        raise HTTPException(status_code=409, detail="You can pay once the vendor has confirmed your booking.")
+    if booking["payment_status"] == "paid":
+        raise HTTPException(status_code=409, detail="This booking is already paid.")
+
+    now = utcnow_iso()
+    amount_tzs = whole_tzs(booking["amount"])
+    if amount_tzs < 1:
+        raise HTTPException(status_code=422, detail="This booking has nothing to pay.")
+
+    if settings.payment_provider != "azampay":
+        # Local development only: the sandbox gateway "charges" instantly.
+        try:
+            gateway = get_gateway()
+        except PaymentNotConfiguredError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        result = gateway.charge(booking["amount"], settings.currency, user, booking["booking_number"])
+        conn.execute(
+            """INSERT INTO payments (id, booking_id, user_id, amount, currency, provider, status, reference,
+               gateway_transaction_id, metadata, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (new_id("pay"), booking_id, user["id"], booking["amount"], settings.currency, gateway.name,
+             result.status, result.reference, result.gateway_transaction_id, json.dumps(result.raw), now, now))
+        conn.execute("UPDATE bookings SET payment_status = 'paid', updated_at = ? WHERE id = ?", (now, booking_id))
+        conn.commit()
+        return {"payment": {"status": "paid", "provider": gateway.name}, "sandboxMode": True}
+
+    if body.mobile_provider not in MNO_PROVIDERS:
+        raise HTTPException(status_code=422, detail="Please choose your mobile-money network.")
+    msisdn = normalize_msisdn(body.mobile_number)
+    if msisdn is None:
+        raise HTTPException(status_code=422, detail="Enter a valid Tanzanian mobile number, for example 0712 345 678.")
+    if amount_tzs > AZAMPAY_MAX_AMOUNT:
+        raise HTTPException(status_code=422, detail=f"Mobile-money payments are limited to TZS {AZAMPAY_MAX_AMOUNT:,}.")
+    try:
+        gateway = get_gateway()
+    except PaymentNotConfiguredError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    # A prompt may already be waiting on the customer's phone: resume it, never send a second.
+    existing = row_to_dict(conn.execute(
+        "SELECT * FROM payment_intents WHERE booking_id = ? AND status = 'pending' AND expires_at > ? "
+        "ORDER BY created_at DESC LIMIT 1", (booking_id, now_ms())).fetchone())
+    if existing:
+        return {"payment": {
+            "status": "pending", "provider": "azampay", "intentId": existing["id"], "network": existing["channel"],
+            "phone": existing["msisdn_masked"], "amount": int(existing["amount"]),
+            "expiresInSeconds": max(1, int((existing["expires_at"] - now_ms()) / 1000)), "resumed": True}}
+
+    intent_id = new_id("pi")
+    conn.execute(
+        """INSERT INTO payment_intents (id, user_id, provider, channel, msisdn_masked, amount, currency, status,
+           booking_id, expires_at, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+        (intent_id, user["id"], gateway.name, body.mobile_provider, mask_msisdn(msisdn), amount_tzs,
+         settings.currency, "pending", booking_id, now_ms() + settings.payment_intent_ttl_minutes * 60_000, now, now))
+    conn.execute(
+        """INSERT INTO payments (id, booking_id, user_id, amount, currency, provider, status, reference, metadata,
+           created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+        (new_id("pay"), booking_id, user["id"], booking["amount"], settings.currency, gateway.name, "pending",
+         intent_id, json.dumps({"intent_id": intent_id, "network": body.mobile_provider}), now, now))
+    conn.commit()
+    try:
+        send_payment_prompt(conn, gateway, intent_id, amount_tzs, msisdn, body.mobile_provider)
+    except PaymentGatewayError as exc:
+        raise HTTPException(status_code=502, detail=exc.user_message) from exc
+    return {"payment": {
+        "status": "pending", "provider": "azampay", "intentId": intent_id, "network": body.mobile_provider,
+        "phone": mask_msisdn(msisdn), "amount": amount_tzs,
+        "expiresInSeconds": settings.payment_intent_ttl_minutes * 60}}

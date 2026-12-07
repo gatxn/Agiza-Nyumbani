@@ -9,8 +9,9 @@
 import { store } from '../state.js';
 import { t } from '../i18n.js';
 import { showToast, getGoogleClientId } from '../app.js';
-import { authenticate, registerUser, resendOtp, signInWithGoogle, verifyOtp } from '../auth.js';
+import { authenticate, forgotPassword, registerUser, resendOtp, resetPassword, signInWithGoogle, verifyOtp } from '../auth.js';
 import { initPasswordToggles } from '../password-toggle.js';
+import { attachModalA11y, setButtonLoading } from '../ui-helpers.js';
 
 let authTab = 'login'; // 'login' | 'signup'
 let googleInitializedClientId = ''; // GIS initialized once per client id
@@ -21,6 +22,14 @@ let googleInitializedClientId = ''; // GIS initialized once per client id
 let otpPendingEmail = null;
 let otpResendCooldownUntil = 0; // epoch ms; 0 = resend is available now
 let otpCooldownTimer = null;
+let authModalA11yCleanup = null;
+let authModalTriggerEl = null;
+
+// Forgot-password mini-flow state. resetCodeSent gates step 1 (enter email)
+// vs step 2 (enter code + new password). Cleared on success or modal close.
+let showForgotPassword = false;
+let resetCodeSent = false;
+let resetEmail = '';
 
 // When a guest starts from the hero "Become a Vendor" button, this flag keeps
 // the intent so a successful authentication continues to the vendor
@@ -34,6 +43,7 @@ function consumeVendorIntent() {
 export function openAuthModal(initialTab = 'login') {
   authTab = initialTab === 'signup' ? 'signup' : 'login';
   otpPendingEmail = null;
+  authModalTriggerEl = document.activeElement;
 
   let modalBackdrop = document.getElementById('modal-auth');
   if (!modalBackdrop) {
@@ -53,6 +63,7 @@ export function openAuthModal(initialTab = 'login') {
 // implements, instead of duplicating it.
 export function openOtpVerificationModal(email) {
   otpPendingEmail = email;
+  authModalTriggerEl = document.activeElement;
 
   let modalBackdrop = document.getElementById('modal-auth');
   if (!modalBackdrop) {
@@ -74,13 +85,41 @@ export function closeAuthModal() {
     document.body.style.overflow = '';
   }
   otpPendingEmail = null;
+  showForgotPassword = false;
+  resetCodeSent = false;
+  resetEmail = '';
   if (otpCooldownTimer) {
     clearInterval(otpCooldownTimer);
     otpCooldownTimer = null;
   }
+  if (authModalA11yCleanup) { authModalA11yCleanup(); authModalA11yCleanup = null; }
+  authModalTriggerEl = null;
 }
 
 function renderAuthModal(container) {
+  if (showForgotPassword) {
+    container.innerHTML = `
+      <div class="modal-content" style="max-width: 460px;">
+        <div class="modal-header">
+          <div>
+            <h2 class="modal-title" style="font-size: var(--text-lg);">${t('auth.forgotPasswordTitle')}</h2>
+            <div style="font-size: var(--text-xs); color: var(--text-muted); margin-top: 2px;">
+              ${resetCodeSent ? t('auth.resetCodeSentDesc', { email: resetEmail }) : t('auth.forgotPasswordDesc')}
+            </div>
+          </div>
+          <button class="modal-close" id="btn-close-auth-modal" title="${t('common.close')}">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+          </button>
+        </div>
+        <div class="modal-body">
+          ${resetCodeSent ? renderResetPasswordForm() : renderForgotPasswordRequestForm()}
+        </div>
+      </div>
+    `;
+    attachAuthEvents(container);
+    return;
+  }
+
   if (otpPendingEmail) {
     container.innerHTML = `
       <div class="modal-content" style="max-width: 460px;">
@@ -154,6 +193,60 @@ function renderOtpForm() {
         ${t('auth.otpDidntGetIt')}
         <a href="#" id="btn-otp-resend" onclick="event.preventDefault(); window.marketplaceResendOtp();" style="font-weight: bold;">
           ${t('auth.otpResend')}
+        </a>
+      </p>
+    </form>
+  `;
+}
+
+function renderForgotPasswordRequestForm() {
+  return `
+    <form id="form-forgot-password" onsubmit="event.preventDefault(); window.marketplaceSubmitForgotPasswordRequest();">
+      <div class="form-group">
+        <label class="form-label">${t('auth.forgotPasswordEmailLabel')}</label>
+        <input type="email" class="form-input" id="forgot-password-email" placeholder="name@domain.com" required autofocus autocomplete="email">
+      </div>
+
+      <button type="submit" class="btn btn-primary" id="btn-forgot-password-submit" style="width: 100%; margin-bottom: var(--space-3);">
+        ${t('auth.forgotPasswordSubmit')}
+      </button>
+
+      <p style="text-align: center; font-size: var(--text-xs); color: var(--text-muted);">
+        <a href="#" onclick="event.preventDefault(); window.marketplaceBackToLogin();" style="font-weight: bold;">
+          ${t('auth.backToSignIn')}
+        </a>
+      </p>
+    </form>
+  `;
+}
+
+function renderResetPasswordForm() {
+  return `
+    <form id="form-reset-password" onsubmit="event.preventDefault(); window.marketplaceSubmitPasswordReset();">
+      <div class="form-group">
+        <label class="form-label">${t('auth.otpCodeLabel')}</label>
+        <input type="text" class="form-input" id="reset-otp-code" inputmode="numeric" pattern="[0-9]*" maxlength="6"
+               placeholder="000000" autofocus autocomplete="one-time-code"
+               style="letter-spacing: 8px; font-size: var(--text-xl); text-align: center; font-weight: bold;">
+      </div>
+
+      <div class="form-group">
+        <label class="form-label">${t('auth.resetNewPasswordLabel')}</label>
+        <input type="password" class="form-input" id="reset-new-password" placeholder="••••••••" minlength="8" required autocomplete="new-password">
+        <span class="form-hint">${t('auth.passwordMin')}</span>
+      </div>
+      <div class="form-group">
+        <label class="form-label">${t('auth.resetConfirmPasswordLabel')}</label>
+        <input type="password" class="form-input" id="reset-confirm-password" placeholder="••••••••" minlength="8" required autocomplete="new-password">
+      </div>
+
+      <button type="submit" class="btn btn-primary" id="btn-reset-password-submit" style="width: 100%; margin-bottom: var(--space-3);">
+        ${t('auth.resetSubmit')}
+      </button>
+
+      <p style="text-align: center; font-size: var(--text-xs); color: var(--text-muted);">
+        <a href="#" onclick="event.preventDefault(); window.marketplaceBackToLogin();" style="font-weight: bold;">
+          ${t('auth.backToSignIn')}
         </a>
       </p>
     </form>
@@ -281,6 +374,9 @@ window.marketplaceOpenDriverRegisterFromSignup = () => {
 };
 
 function attachAuthEvents(container) {
+  if (authModalA11yCleanup) authModalA11yCleanup();
+  authModalA11yCleanup = attachModalA11y(container, { closeFn: closeAuthModal, triggerEl: authModalTriggerEl });
+
   const btnClose = container.querySelector('#btn-close-auth-modal');
   if (btnClose) {
     btnClose.addEventListener('click', () => {
@@ -312,9 +408,77 @@ function attachAuthEvents(container) {
     renderAuthModal(container);
   };
 
-  // Password reset is not configured server-side; show an honest message.
   window.marketplaceForgotPassword = () => {
-    showToast(t('toast.resetUnavailable'), t('toast.resetUnavailableMsg'), 'info');
+    showForgotPassword = true;
+    resetCodeSent = false;
+    renderAuthModal(container);
+  };
+
+  window.marketplaceBackToLogin = () => {
+    showForgotPassword = false;
+    resetCodeSent = false;
+    resetEmail = '';
+    authTab = 'login';
+    renderAuthModal(container);
+  };
+
+  window.marketplaceSubmitForgotPasswordRequest = async () => {
+    const email = document.getElementById('forgot-password-email')?.value.trim() || '';
+    const btn = document.getElementById('btn-forgot-password-submit');
+    if (!email) {
+      showToast(t('toast.missingFields'), t('toast.missingFieldsMsg'), 'error');
+      return;
+    }
+    setButtonLoading(btn, true, t('common.submitting'));
+    try {
+      await forgotPassword(email);
+    } catch (e) {
+      // Network/5xx only — the backend never reveals whether the email
+      // exists, so the UI must always advance to the code-entry step below
+      // regardless of outcome to preserve that guarantee.
+    }
+    resetEmail = email.toLowerCase();
+    resetCodeSent = true;
+    renderAuthModal(container);
+    showToast(t('toast.resetCodeSent'), t('toast.resetCodeSentMsg'), 'info');
+  };
+
+  window.marketplaceSubmitPasswordReset = async () => {
+    const code = (document.getElementById('reset-otp-code')?.value || '').trim();
+    const newPassword = document.getElementById('reset-new-password')?.value || '';
+    const confirmPassword = document.getElementById('reset-confirm-password')?.value || '';
+    const btn = document.getElementById('btn-reset-password-submit');
+
+    if (!/^[0-9]{6}$/.test(code)) {
+      showToast(t('toast.otpInvalidFormat'), t('toast.otpInvalidFormatMsg'), 'error');
+      return;
+    }
+    if (newPassword.length < 8) {
+      showToast(t('toast.weakPassword'), t('toast.weakPasswordMsg'), 'error');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      showToast(t('toast.passwordMismatch'), t('toast.passwordMismatchMsg'), 'error');
+      return;
+    }
+
+    setButtonLoading(btn, true, t('common.submitting'));
+    try {
+      await resetPassword(resetEmail, code, newPassword);
+      showForgotPassword = false;
+      resetCodeSent = false;
+      resetEmail = '';
+      authTab = 'login';
+      renderAuthModal(container);
+      showToast(t('toast.passwordResetSuccess'), t('toast.passwordResetSuccessMsg'), 'success');
+    } catch (err) {
+      if (err.message === 'ERR_OTP_RATE_LIMITED') {
+        showToast(t('toast.otpRateLimited'), t('toast.otpRateLimitedMsg'), 'error');
+      } else {
+        showToast(t('toast.resetInvalidCode'), t('toast.resetInvalidCodeMsg'), 'error');
+      }
+      setButtonLoading(btn, false);
+    }
   };
 
   // Unified login: account type is resolved by the auth service
@@ -328,10 +492,7 @@ function attachAuthEvents(container) {
       return;
     }
 
-    if (btn) {
-      btn.disabled = true;
-      btn.innerHTML = t('auth.signingIn');
-    }
+    setButtonLoading(btn, true, t('auth.signingIn'));
 
     try {
       const user = await authenticate(identifier, password, remember);
@@ -362,10 +523,7 @@ function attachAuthEvents(container) {
       } else {
         showToast(t('toast.invalidCredentials'), t('toast.invalidCredentialsMsg'), 'error');
       }
-      if (btn) {
-        btn.disabled = false;
-        btn.innerHTML = t('common.signIn');
-      }
+      setButtonLoading(btn, false);
     }
   };
 
@@ -380,10 +538,7 @@ function attachAuthEvents(container) {
     const btn = document.getElementById('btn-signup-submit');
 
     try {
-      if (btn) {
-        btn.disabled = true;
-        btn.innerHTML = t('auth.creatingAccount');
-      }
+      setButtonLoading(btn, true, t('auth.creatingAccount'));
       const result = await registerUser({ fullName, email, phone, username, password, confirmPassword });
       otpPendingEmail = result.email;
       renderAuthModal(container);
@@ -411,10 +566,7 @@ function attachAuthEvents(container) {
       };
       const [titleKey, msgKey] = map[code] || ['toast.registrationFailed', 'toast.registrationFailedMsg'];
       showToast(t(titleKey), t(msgKey), 'error');
-      if (btn) {
-        btn.disabled = false;
-        btn.innerHTML = t('auth.createAccount');
-      }
+      setButtonLoading(btn, false);
     }
   };
 
@@ -428,10 +580,7 @@ function attachAuthEvents(container) {
       return;
     }
 
-    if (btn) {
-      btn.disabled = true;
-      btn.innerHTML = t('auth.verifyingCode');
-    }
+    setButtonLoading(btn, true, t('auth.verifyingCode'));
 
     try {
       const user = await verifyOtp(otpPendingEmail, code);
@@ -453,10 +602,7 @@ function attachAuthEvents(container) {
       };
       const [titleKey, msgKey] = map[err.message] || ['toast.otpInvalid', 'toast.otpInvalidMsg'];
       showToast(t(titleKey), t(msgKey), 'error');
-      if (btn) {
-        btn.disabled = false;
-        btn.innerHTML = t('auth.verifyCode');
-      }
+      setButtonLoading(btn, false);
     }
   };
 

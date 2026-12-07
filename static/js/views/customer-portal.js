@@ -9,10 +9,12 @@
 
 import { store } from '../state.js';
 import { openReceiptModal } from './cart-checkout.js';
+import { openBookingPaymentModal } from './payment-modal.js';
 import { showToast } from '../app.js';
 import { t } from '../i18n.js';
 import { formatMoney } from '../currency.js';
 import { api, ApiError } from '../api.js';
+import { openConfirmDialog } from '../ui-helpers.js';
 
 let activeCustomerTab = 'orders'; // 'orders' | 'bookings' | 'profile'
 let customerDataLoaded = false;
@@ -268,12 +270,18 @@ function renderBookingsTab(bookings) {
         const isConfirmed = b.status === 'confirmed';
         const isPending = b.status === 'pending';
         const isCancelled = b.status === 'cancelled';
+        const isPaid = b.payment_status === 'paid';
+        const canPay = isConfirmed && !isPaid;
+        const waitingToPay = isPending && b.payment_status === 'due';
 
         return `
           <div class="card">
             <div class="flex items-center justify-between" style="margin-bottom: var(--space-3);">
-              <span class="badge ${isConfirmed ? 'badge-success' : isPending ? 'badge-warning' : 'badge-danger'}">
-                ${(b.status || '').toUpperCase()}
+              <span class="flex items-center gap-2">
+                <span class="badge ${isConfirmed ? 'badge-success' : isPending ? 'badge-warning' : 'badge-danger'}">
+                  ${(b.status || '').toUpperCase()}
+                </span>
+                ${isPaid ? `<span class="badge badge-success">${t('customer.paidBadge')}</span>` : ''}
               </span>
               <span style="font-size: var(--text-xs); color: var(--text-muted);">${escapeHtml(b.booking_number)}</span>
             </div>
@@ -306,8 +314,17 @@ function renderBookingsTab(bookings) {
               </div>
             ` : ''}
 
+            ${waitingToPay ? `
+              <div style="font-size: 11px; color: var(--text-muted); margin-bottom: var(--space-3);">${t('customer.payAfterConfirm')}</div>
+            ` : ''}
+
             ${!isCancelled ? `
               <div class="flex gap-2">
+                ${canPay ? `
+                  <button class="btn ${b.payment_status === 'due' ? 'btn-primary' : 'btn-secondary'} btn-sm flex-1" onclick="window.marketplacePayBooking('${b.id}')">
+                    ${t('customer.payNow')} · ${formatMoney(b.amount)}
+                  </button>
+                ` : ''}
                 <button class="btn btn-outline btn-sm flex-1" onclick="window.marketplaceCancelBooking('${b.id}')">
                   ${t('customer.cancelBooking')}
                 </button>
@@ -413,7 +430,12 @@ function attachCustomerPortalEvents(container) {
   };
 
   window.marketplaceCancelOrder = async (orderId) => {
-    if (!confirm(t('customer.confirmCancelOrder'))) return;
+    const ok = await openConfirmDialog({
+      title: t('customer.cancelOrderTitle'),
+      message: t('customer.confirmCancelOrder'),
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await api.orders.cancel(orderId);
       const ordersRes = await api.orders.list();
@@ -425,8 +447,21 @@ function attachCustomerPortalEvents(container) {
     }
   };
 
+  window.marketplacePayBooking = (bookingId) => {
+    const booking = (store.get('bookings') || []).find(b => b.id === bookingId);
+    if (!booking) return;
+    openBookingPaymentModal(booking, {
+      onDone: () => { if (container.isConnected) renderCustomerPortal(container); },
+    });
+  };
+
   window.marketplaceCancelBooking = async (bookingId) => {
-    if (!confirm(t('customer.confirmCancelBooking'))) return;
+    const ok = await openConfirmDialog({
+      title: t('customer.cancelBookingTitle'),
+      message: t('customer.confirmCancelBooking'),
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await api.bookings.cancel(bookingId);
       const bookingsRes = await api.bookings.list();
