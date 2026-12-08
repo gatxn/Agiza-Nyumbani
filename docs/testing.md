@@ -22,8 +22,8 @@ real database.
 |---|---|---|---|
 | Component contracts | **35 / 35 passed** | 2026-12-08, fresh virtual environment | [evidence/03-component-contract-tests.txt](evidence/03-component-contract-tests.txt) |
 | AzamPay adapter (unit) | **48 / 48 passed** | 2026-12-08, fresh virtual environment | [evidence/04-azampay-unit-tests.txt](evidence/04-azampay-unit-tests.txt) |
-| Payment flow | 112 / 112 passed on 2026-10-14 (not saved to a file) | re-run pending | Needs the Supabase database, which is paused |
-| End-to-end | not yet run in its new form | re-run pending | Needs the Supabase database, which is paused |
+| Payment flow | **112 / 112 passed** | 2026-12-08, fresh virtual environment, Supabase | [evidence/05-payment-flow-tests.txt](evidence/05-payment-flow-tests.txt) |
+| End-to-end | **41 / 41 passed** | 2026-12-08, fresh virtual environment, Supabase | [evidence/06-end-to-end-tests.txt](evidence/06-end-to-end-tests.txt) |
 
 Installation evidence: [evidence/01-install-log.txt](evidence/01-install-log.txt)
 and [evidence/02-pip-freeze.txt](evidence/02-pip-freeze.txt).

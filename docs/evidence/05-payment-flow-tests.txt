@@ -1,0 +1,121 @@
+# Payment flow integration tests (AzamPay HTTP faked)
+# Recorded: 2026-12-08 17:48 EAST
+# Python: Python 3.14.7 (fresh virtual environment, Windows 11)
+# Code: commit c13b54c
+# Database: Supabase PostgreSQL, inside a private schema the test creates and drops
+# Command: python tests/test_azampay_flow.py
+
+[PASS] login azp_cust1 {"user":{"id":"usr-azp1","username":"azp_cust1","email":"azp_cust1@example.com","role":"USER","first_name":"Azp","last_n
+[PASS] login azp_cust2 {"user":{"id":"usr-azp2","username":"azp_cust2","email":"azp_cust2@example.com","role":"USER","first_name":"Azp","last_n
+[PASS] config advertises mobile money + COD ['mobile_money', 'cash_delivery']
+[PASS] config marks AzamPay sandbox env as test mode 
+[PASS] config leaks no secret 
+[PASS] online checkout 201 {"orders":[{"id":"ord-b8586a646979","order_number":"ORD-188329","customer_id":"usr-azp1","customer_name":"Azp Tester","vendor_id":"usr-2","vendor_name":"Apex Tech & EV Solutions","order_status":"proce
+[PASS] order is created awaiting payment 
+[PASS] payment is pending 
+[PASS] phone is masked in the response 
+[PASS] stock reserved 
+[PASS] cart emptied 
+[PASS] gateway called once with whole-shilling amount and our intent id {'accountNumber': '255712345678', 'amount': 1364945, 'currency': 'TZS', 'externalId': 'pi-9d245ac649fc', 'provider': 'Mpesa'}
+[PASS] NO delivery before payment 
+[PASS] NO vendor notification before payment 
+[PASS] intent holds the stored gateway tx id 
+[PASS] only the masked phone is stored 
+[PASS] customer cannot cancel an order with payment in progress 
+[PASS] another customer cannot read the intent 
+[PASS] owner can poll it as pending 
+[PASS] callback with wrong password and no signature -> 401 
+[PASS] callback with no authentication -> 401 
+[PASS] order still unpaid after rejected callbacks 
+[PASS] authentic success callback -> 200 paid {"ok":true,"result":"paid"}
+[PASS] order is now paid with the gateway reference 
+[PASS] ledger row paid 
+[PASS] delivery now exists 
+[PASS] vendor notified after payment 
+[PASS] customer notified 
+[PASS] stored callback excludes the callback password and signature 
+[PASS] duplicate callback is idempotent 
+[PASS] no duplicate delivery or notifications 
+[PASS] a late failure callback cannot undo a paid order 
+[PASS] status endpoint returns paid + receipt orders 
+[PASS] paid order can no longer be cancelled by the customer 
+[PASS] cancel-payment on a paid intent -> 409 
+[PASS] stock reserved for 2nd checkout 
+[PASS] failure callback accepted {"ok":true,"result":"failed"}
+[PASS] declined: order cancelled and payment failed 
+[PASS] declined: stock returned 
+[PASS] declined: cart restored 
+[PASS] declined: intent failed with reason 
+[PASS] declined: no delivery/vendor noise 
+[PASS] status endpoint reports declined 
+[PASS] 3: stock reserved 
+[PASS] expired intent reported as failed/expired {'id': 'pi-4706ff3d3ebe', 'status': 'failed', 'amount': 2047418.0, 'currency': 'TZS', 'network': 'Mpesa', 'phone': '255******678', 'failureReason': 'expired', 'expiresAt': 1796740902123, 'secondsLeft': 0}
+[PASS] expired: stock returned and cart restored 
+[PASS] late success after expiry -> late_payment {"ok":true,"result":"late_payment"}
+[PASS] late payment recorded as paid money 
+[PASS] late payment: order stays cancelled, no delivery 
+[PASS] late payment alerts admins for a refund 
+[PASS] late payment: stock NOT re-taken 
+[PASS] wrong amount is never accepted as paid {"ok":true,"result":"amount_mismatch"}
+[PASS] mismatch: order cancelled, stock + cart restored 
+[PASS] mismatch alerts admins 
+[PASS] customer can cancel an unpaid checkout {"intent":{"id":"pi-c894c8d63b6c","status":"failed","amount":2047418.0,"currency":"TZS","network":"Mpesa","phone":"255******678","failureReason":"cancelled","expiresAt":1796741837574,"secondsLeft":0}}
+[PASS] cancel: stock + cart restored 
+[PASS] cancel is idempotent 
+[PASS] gateway refusal -> 502 with a safe message {"detail":"The payment could not be started. Check that the phone number matches the mobile-money network you chose, then try again."}
+[PASS] refusal: stock + cart restored 
+[PASS] refusal: no live pending order left 
+[PASS] timeout keeps the payment pending instead of failing it {"orders":[{"id":"ord-94e1418c03d5","order_number":"ORD-137509","customer_id":"usr-azp1","customer_name":"Azp Tester","vendor_id":"usr-2","vendor_name":"Apex Tech & EV Solutions","order_status":"proce
+[PASS] timeout: intent still pending 
+[PASS] invalid phone -> 422 
+[PASS] missing network -> 422 
+[PASS] unknown network -> 422 
+[PASS] card is not offered live -> 422 
+[PASS] validation failures never call the gateway 
+[PASS] amount over the provider limit -> 422 and nothing reserved {"detail":"Mobile-money payments are limited to TZS 100. Please split your order or choose cash on delivery."}
+[PASS] unpaid online order is hidden from the vendor 
+[PASS] RSA-signed callback (no password) marks the order paid {"ok":true,"result":"paid"}
+[PASS] a forged reference breaks the signature -> 401 {"detail":"Callback could not be verified."}
+[PASS] an authentic callback for an unknown reference is acknowledged and ignored {"ok":true,"result":"ignored"}
+[PASS] paid order visible to the vendor 
+[PASS] COD checkout 201 with payment pending and no payment intent {"orders":[{"id":"ord-6c35f59230af","order_number":"ORD-155135","customer_id":"usr-azp1","customer_name":"Azp Tester","vendor_id":"usr-2","vendor_name":"Apex Tech & EV Solutions","order_status":"proce
+[PASS] COD never calls the gateway 
+[PASS] COD order confirmed immediately (delivery + vendor notified) 
+[PASS] COD payment row is cash/pending 
+[PASS] COD becomes paid when delivered 
+[PASS] mark_cod_paid_if_due leaves a non-COD order untouched 
+[PASS] COD can be disabled by configuration 
+[PASS] missing credentials -> 503 (no silent sandbox fallback) {"detail":"Online payment is temporarily unavailable. Please choose cash on delivery or try again later."}
+[PASS] PAYMENT_PROVIDER=sandbox still pays instantly (dev mode) {"orders":[{"id":"ord-635523d366a0","order_number":"ORD-116912","customer_id":"usr-azp1","customer_name":"Azp Tester","vendor_id":"usr-2","vendor_name":"Apex Tech & EV Solutions","order_status":"proce
+[PASS] sandbox order dispatches normally 
+[PASS] callback endpoint is 404 when AzamPay is not enabled 
+[PASS] cannot pay an unconfirmed booking 
+[PASS] another customer cannot pay my booking 
+[PASS] invalid phone rejected 
+[PASS] unknown network rejected 
+[PASS] rejected booking payments never call the gateway 
+[PASS] booking pay starts a pending payment {"payment":{"status":"pending","provider":"azampay","intentId":"pi-d433d629cd60","network":"Airtel","phone":"255******222","amount":468000,"expiresInSeconds":900}}
+[PASS] gateway prompted once for the whole-shilling booking amount {'accountNumber': '255754111222', 'amount': 468000, 'currency': 'TZS', 'externalId': 'pi-d433d629cd60', 'provider': 'Airtel'}
+[PASS] intent is linked to the booking 
+[PASS] paying again resumes the same prompt (no second charge) {"payment":{"status":"pending","provider":"azampay","intentId":"pi-d433d629cd60","network":"Airtel","phone":"255******222","amount":468000,"expiresInSeconds":894,"resumed":true}}
+[PASS] booking is not paid before the callback 
+[PASS] booking callback marks it paid {"ok":true,"result":"paid"}
+[PASS] booking payment_status is paid 
+[PASS] booking ledger row is paid with the gateway reference 
+[PASS] vendor told the booking was paid 
+[PASS] status endpoint returns the paid booking 
+[PASS] cannot pay an already-paid booking 
+[PASS] duplicate booking callback is idempotent 
+[PASS] customer can cancel the paid booking 
+[PASS] paid booking cancellation flags a refund 
+[PASS] declined booking payment leaves the booking unpaid but active 
+[PASS] customer can retry after a decline with a NEW prompt 
+[PASS] cancel booking during pending payment 
+[PASS] pending booking payment is failed as cancelled 
+[PASS] late booking payment after cancellation is recorded and flagged 
+[PASS] booking payment with the wrong amount is not accepted 
+[PASS] gateway refusal on a booking -> 502 
+[PASS] refused booking payment leaves no pending prompt 
+[PASS] sandbox provider pays a booking instantly (dev mode) {"payment":{"status":"paid","provider":"sandbox"},"sandboxMode":true}
+(dropped schema azp_test)
+112/112 passed

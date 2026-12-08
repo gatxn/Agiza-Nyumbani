@@ -1,0 +1,50 @@
+# End-to-end integration tests
+# Recorded: 2026-12-08 17:48 EAST
+# Python: Python 3.14.7 (fresh virtual environment, Windows 11)
+# Code: commit c13b54c
+# Database: Supabase PostgreSQL, inside a private schema the test creates and drops
+# Command: python tests/test_integration.py
+
+[PASS] health 200 with the database reachable {"status":"ok","components":{"database":"ok","email":"log only (RESEND_API_KEY not set)","google_sign_in":"not configured","payments":"sandbox (no real money)"}}
+[PASS] bootstrap anon 200 status=200
+[PASS] bootstrap has config
+[PASS] anon sees approved-vendor products only vendors=['usr-2']
+[PASS] register 201, pending email verification status=201 {"pending_verification":true,"email":"test@example.com"}
+[PASS] no session before the email is verified
+[PASS] verification code handed to the email adapter
+[PASS] unverified account cannot log in status=403
+[PASS] wrong code rejected status=400
+[PASS] correct code verifies and signs in status=200
+[PASS] duplicate email rejected
+[PASS] invalid sign-up -> 422 with a readable message Invalid input — username: String should have at least 3 characters; email: Value error, invalid email address; password: String should have at least 8 characters
+[PASS] email outage: account still created (201) status=201
+[PASS] email outage: resend reports 503 instead of crashing status=503
+[PASS] login elena status=200 {"user":{"id":"usr-1","username":"elena_vance","email":"elena@example.com","role":"USER","first_name":"Elena","last_name
+[PASS] login wrong password
+[PASS] zenith products hidden while pending visible=['prod-1', 'prod-2', 'prod-4', 'prod-5', 'prod-7']
+[PASS] add to cart {"items":[{"product_id":"prod-1","quantity":2,"name":"UltraCore Pro ANC Wireless Headphones","price":649974.0,"discount_
+[PASS] cart subtotal = 2*649974 1299948.0
+[PASS] checkout summary 200 {"items":[{"product_id":"prod-1","quantity":2,"name":"UltraCore Pro ANC Wireless Headphones","price":649974.0,"discount_
+[PASS] checkout totals consistent (display == charge) subtotal=1299948.0 tax=64997.4 ship=0.0 total=1364945.4
+[PASS] checkout 201 status=201 {"orders":[{"id":"ord-3a21a1ba13f3","order_number":"ORD-148355","customer_id":"usr-1","customer_name":"Elena Vance","vendor_id":"usr-2","vendor_name":"Apex Tech
+[PASS] checkout returns order with payment {'orders': [{'id': 'ord-3a21a1ba13f3', 'order_number': 'ORD-148355', 'customer_id': 'usr-1', 'customer_name': 'Elena Vance', 'vendor_id': 'usr-2', 'vendor_name'
+[PASS] sandbox flagged
+[PASS] stock decremented by 2 42->40
+[PASS] cart cleared after checkout
+[PASS] vendor got order notification ['New Order Received', 'New Booking Request']
+[PASS] vendor sees own products only vendors=['usr-2']
+[PASS] vendor cannot touch other vendor's booking status=404
+[PASS] create booking {"booking":{"id":"bk-352f50be3ded","booking_number":"BK-150013","customer_id":"usr-1","customer_name":"Elena Vance","cus
+[PASS] booking starts pending (no auto-confirm)
+[PASS] vendor confirms booking {"booking":{"id":"bk-352f50be3ded","booking_number":"BK-150013","customer_id":"usr-1","customer_name":"Elena Vance","cus
+[PASS] reschedule updates the date {"booking":{"id":"bk-352f50be3ded","booking_number":"BK-150013","customer_id":"usr-1","customer_name":"Elena Vance","cus
+[PASS] admin dashboard real numbers {"users":6,"vendors":1,"pendingVendors":1,"products":7,"orders":3,"revenue":2525767.4,"lowStock":0,"generatedAt":"2026-1
+[PASS] admin approves zenith {"ok":true,"vendor_status":"APPROVED"}
+[PASS] zenith products appear after approval ['prod-1', 'prod-2', 'prod-3', 'prod-4', 'prod-5', 'prod-6', 'prod-7']
+[PASS] customer blocked from admin API
+[PASS] .env not servable
+[PASS] path traversal blocked
+[PASS] logout
+[PASS] me returns 401 after logout
+(dropped schema it_test)
+TOTAL: 41  PASS: 41  FAIL: 0

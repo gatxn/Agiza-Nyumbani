@@ -46,7 +46,7 @@
 
 <div class="abstract">
   <div class="abstract-label">Summary</div>
-  <p>Agiza Nyumbani lets small Tanzanian sellers of goods and services sell online, take payment by mobile money or cash on delivery, and have orders delivered by local drivers. Instead of writing everything from scratch, the system integrates eleven published library components (FastAPI, Pydantic, psycopg 3, cryptography, PyJWT and others) and four hosted service components (Supabase PostgreSQL, Resend, Google Identity, AzamPay) through a small set of original adapter components. This report describes the requirements, how the components were selected, the component architecture and its interfaces, how the components were installed and integrated, the problems met on the way, and the tests that show the components communicate correctly and fail safely. Offline test suites pass 35/35 and 48/48 in a freshly installed environment.</p>
+  <p>Agiza Nyumbani lets small Tanzanian sellers of goods and services sell online, take payment by mobile money or cash on delivery, and have orders delivered by local drivers. Instead of writing everything from scratch, the system integrates eleven published library components (FastAPI, Pydantic, psycopg 3, cryptography, PyJWT and others) and four hosted service components (Supabase PostgreSQL, Resend, Google Identity, AzamPay) through a small set of original adapter components. This report describes the requirements, how the components were selected, the component architecture and its interfaces, how the components were installed and integrated, the problems met on the way, and the tests that show the components communicate correctly and fail safely. All four test suites pass in a freshly installed environment: 35/35, 48/48, 112/112 and 41/41 checks (236 in total).</p>
 </div>
 
 <h2>1. Problem and approach</h2>
@@ -216,8 +216,8 @@
   <tbody>
   <tr><td>Component contracts</td><td>Data Access ↔ psycopg; gateway interfaces; Email Adapter ↔ Resend; Identity ↔ PyJWT/cryptography/Google; FastAPI/Pydantic error contract; database outage</td><td class="num">35</td><td>35/35 passed (8 Dec 2026, clean environment)</td></tr>
   <tr><td>AzamPay adapter (unit)</td><td>Gateway Adapter ↔ cryptography; AzamPay request and token handling</td><td class="num">48</td><td>48/48 passed (8 Dec 2026, clean environment)</td></tr>
-  <tr><td>Payment flow</td><td>FastAPI → Pydantic → routers → Orchestration → Gateway → PostgreSQL, with AzamPay's HTTP faked</td><td class="num">112</td><td>112/112 passed (14 Oct 2026); re-run pending the database</td></tr>
-  <tr><td>End-to-end</td><td>Sign-up with e-mailed code, catalogue, checkout, bookings, roles, e-mail outage, against PostgreSQL</td><td class="num">41</td><td>New version; run pending the database</td></tr>
+  <tr><td>Payment flow</td><td>FastAPI → Pydantic → routers → Orchestration → Gateway → PostgreSQL, with AzamPay's HTTP faked</td><td class="num">112</td><td>112/112 passed (8 Dec 2026, clean environment, Supabase)</td></tr>
+  <tr><td>End-to-end</td><td>Sign-up with e-mailed code, catalogue, checkout, bookings, roles, e-mail outage, against PostgreSQL</td><td class="num">41</td><td>41/41 passed (8 Dec 2026, clean environment, Supabase)</td></tr>
   </tbody>
 </table>
 <h3>7.2 Integration test cases</h3>
@@ -336,6 +336,8 @@
   <tr><td><code>docs/evidence/02-pip-freeze.txt</code></td><td>Exact versions installed</td></tr>
   <tr><td><code>docs/evidence/03-component-contract-tests.txt</code></td><td>35/35 contract checks</td></tr>
   <tr><td><code>docs/evidence/04-azampay-unit-tests.txt</code></td><td>48/48 AzamPay adapter checks</td></tr>
+  <tr><td><code>docs/evidence/05-payment-flow-tests.txt</code></td><td>112/112 payment-flow checks against PostgreSQL</td></tr>
+  <tr><td><code>docs/evidence/06-end-to-end-tests.txt</code></td><td>41/41 end-to-end checks against PostgreSQL</td></tr>
   <tr><td><code>docs/testing.md</code>, <code>docs/demo-script.md</code></td><td>All test cases; a 15-minute demonstration naming each component as it works</td></tr>
   </tbody>
 </table>
