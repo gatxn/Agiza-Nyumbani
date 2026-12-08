@@ -7,8 +7,10 @@ JavaScript single-page app. English and Kiswahili.
 
 The system is built the **component-based** way: published components
 (FastAPI, Pydantic, psycopg, cryptography, PyJWT, …) and hosted services
-(Supabase, Resend, Google sign-in, AzamPay) are integrated through small
-original adapter components rather than written from scratch.
+(Supabase, Resend, Google sign-in, AzamPay, Pesapal) are integrated through
+small original adapter components rather than written from scratch.
+
+**Live (sandbox payments):** https://agiza-nyumbani.onrender.com
 
 | Document | What it covers |
 |---|---|
@@ -98,8 +100,9 @@ Once signed in, a normal `USER` account can switch between **Customer** and **Ve
 | `python tests/test_azampay_unit.py` | nothing | AzamPay adapter: phone numbers, amounts, token handling, RSA signature checks |
 | `python tests/test_azampay_flow.py` | `DATABASE_URL` | Full payment lifecycle through the real app, in a private schema it creates and drops |
 | `python tests/test_integration.py` | `DATABASE_URL` | Sign-up with emailed code, catalog, cart, checkout, bookings, vendor/admin rules, in a private schema it creates and drops |
+| `python tests/test_pesapal_flow.py` | `DATABASE_URL` | Pesapal hosted checkout: redirect, IPN, status polling, failures, bookings, in a private schema it creates and drops |
 
-The two database suites never touch the application's own tables. See
+The three database suites never touch the application's own tables. See
 [docs/testing.md](docs/testing.md) for the test cases and recorded results.
 
 > Note: `run.py` is a static-file-only server (no backend API). Use `python -m server.main` for the complete marketplace.
@@ -122,11 +125,16 @@ host's equivalent) is the actual scaling knob.
 
 ## ☁️ Deployment & Infrastructure
 
-> **Status (December 2026):** the DigitalOcean app was **archived on
-> 2026-11-22** to stop billing, so `https://agizanyumbani.com` is offline. Its
-> configuration is preserved and can be restored in one click; see
-> [docs/digitalocean-archive-2026-11-22.md](docs/digitalocean-archive-2026-11-22.md).
-> The table below describes the setup when it is live.
+> **Status (December 2026):** the system runs on **Render's free tier** at
+> https://agiza-nyumbani.onrender.com: one Docker web service built from this
+> repository's `Dockerfile`, serving both the site and the API, with
+> `PAYMENT_PROVIDER=pesapal` and `PESAPAL_ENV=sandbox` (test payments only).
+> Settings are Render environment variables (same names as `.env.example`).
+> The free service sleeps after 15 minutes idle, so the first visit takes about
+> a minute. The DigitalOcean app was **archived on 2026-11-22** to stop billing,
+> so `https://agizanyumbani.com` is offline; its configuration is preserved
+> in [docs/digitalocean-archive-2026-11-22.md](docs/digitalocean-archive-2026-11-22.md).
+> The table below describes that DigitalOcean setup.
 
 The project is designed to run on a single custom domain,
 **`https://agizanyumbani.com`**, backed by DigitalOcean App Platform for both

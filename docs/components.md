@@ -47,6 +47,11 @@ libraries; the frontend is plain ES modules with no build step.
 | S2 | **Resend** | `POST https://api.resend.com/emails` (JSON `from`, `to`, `subject`, `html`; Bearer API key) | Email Adapter | https://resend.com/docs/api-reference/emails/send-email |
 | S3 | **Google Identity** | Google Identity Services button → RS256 ID token; public keys at `https://www.googleapis.com/oauth2/v3/certs` | Web client, then Identity & Access (PyJWT) | https://developers.google.com/identity/gsi/web |
 | S4 | **AzamPay** | `POST …/AppRegistration/GenerateToken`, `POST …/azampay/mno/checkout`, `GET …/azampay/v1/public-key`, and AzamPay's callback to `POST /api/payments/azampay/callback` | Payment Gateway Adapter | https://developerdocs.azampay.co.tz/ |
+| S5 | **Pesapal (API 3.0)** | `POST /api/Auth/RequestToken`, `POST /api/URLSetup/RegisterIPN`, `POST /api/Transactions/SubmitOrderRequest` (returns the hosted-page `redirect_url`), `GET /api/Transactions/GetTransactionStatus`, and Pesapal's IPN to `GET /api/payments/pesapal/ipn`. Sandbox host `cybqa.pesapal.com/pesapalv3`, live host `pay.pesapal.com/v3` | Payment Gateway Adapter | https://developer.pesapal.com/how-to-integrate/e-commerce/api-30-json/api-reference |
+
+The application is hosted on **Render** (free web service, Docker image built
+from this repository) at https://agiza-nyumbani.onrender.com. Render is a
+platform rather than a component the code calls, so it is not in the diagram.
 
 ## 3. Original components
 
@@ -57,10 +62,10 @@ interface other parts use; "Requires" is what the component calls.
 | Component | Files | Provides | Requires |
 |---|---|---|---|
 | **Web Client (SPA)** | `index.html`, `static/js/**` | The user interface in English and Kiswahili for customers, vendors, drivers and admins | REST API (JSON over HTTPS), Google Identity Services script |
-| **REST API routers** | `server/routers/*.py` (13 routers, 79 operations) | `/api/auth`, `/api/catalog`, `/api/cart`, `/api/checkout`, `/api/orders`, `/api/bookings`, `/api/vendor`, `/api/delivery`, `/api/admin`, `/api/notifications`, `/api/payments`, `/api/config`, `/api/health`; described live at `/api/docs` | FastAPI, Pydantic models, Identity & Access, Data Access, Payment Orchestration, Email Adapter |
+| **REST API routers** | `server/routers/*.py` (13 routers, 81 operations) | `/api/auth`, `/api/catalog`, `/api/cart`, `/api/checkout`, `/api/orders`, `/api/bookings`, `/api/vendor`, `/api/delivery`, `/api/admin`, `/api/notifications`, `/api/payments`, `/api/config`, `/api/health`; described live at `/api/docs` | FastAPI, Pydantic models, Identity & Access, Data Access, Payment Orchestration, Email Adapter |
 | **Identity & Access** | `server/security.py`, `server/routers/auth.py` | `hash_password`/`verify_password` (PBKDF2-SHA256, 150,000 rounds), sessions in HttpOnly cookies, login lockout, rate limits, e-mail codes, FastAPI guards `get_current_user`, `require_admin`, `require_approved_vendor`, `require_approved_driver` | Data Access, Email Adapter, PyJWT + cryptography (Google tokens) |
-| **Payment Orchestration** | `server/payment_flow.py` | `send_payment_prompt`, `complete_intent`, `fail_intent`, `expire_stale_intents`, `finalize_new_order`, `mark_cod_paid_if_due` (none of them commits; the caller owns the transaction) | Payment Gateway Adapter (`MobileMoneyGateway`), Data Access |
-| **Payment Gateway Adapter** | `server/payments.py` | `get_gateway()` returning an `InstantPaymentGateway` (sandbox: `charge`, `refund`) or a `MobileMoneyGateway` (AzamPay: `initiate_mno`, `verify_callback`); errors `PaymentGatewayError(definitive)` and `PaymentNotConfiguredError` | AzamPay API, cryptography |
+| **Payment Orchestration** | `server/payment_flow.py` | `send_payment_prompt`, `start_hosted_checkout`, `sync_hosted_intent`, `complete_intent`, `fail_intent`, `expire_stale_intents`, `finalize_new_order`, `mark_cod_paid_if_due` (only `start_hosted_checkout` commits, after the order is safely stored; otherwise the caller owns the transaction) | Payment Gateway Adapter (`MobileMoneyGateway`, `HostedCheckoutGateway`), Data Access |
+| **Payment Gateway Adapter** | `server/payments.py` | `get_gateway()` returning an `InstantPaymentGateway` (sandbox: `charge`, `refund`) a `MobileMoneyGateway` (AzamPay: `initiate_mno`, `verify_callback`) or a `HostedCheckoutGateway` (Pesapal: `start_checkout`, `get_status`, `ipn_id`); errors `PaymentGatewayError(definitive)` and `PaymentNotConfiguredError` | AzamPay API, Pesapal API, cryptography |
 | **Email Adapter** | `server/email_service.py` | `send_otp_email`, `send_password_reset_email`; raises `EmailSendError` | Resend API (log-only fallback in development) |
 | **Data Access Layer** | `server/db.py` | `PgConnection` (`execute`, `executemany`, `executescript`, `commit`, `rollback`), `get_pool`, `connect`, `database_is_reachable`, schema and seed, nearest-driver query | psycopg, psycopg-pool, PostgreSQL (Supabase) |
 | **Configuration** | `server/config.py` | `settings` (every tunable comes from environment variables) | python-dotenv |
@@ -115,7 +120,7 @@ are in section 4 of the [technical report](Agiza-Nyumbani-Technical-Report.pdf).
 | Cryptography | **cryptography** (4.8) | PyCryptodome (3.9) | One library serves both AzamPay signature checks and PyJWT's RS256; maintained by the Python Cryptographic Authority. |
 | Configuration | **python-dotenv** (4.4) | pydantic-settings (4.0) | One function (`load_dotenv`); settings stay plain environment variables that every host supports. |
 | E-mail | **Resend** (4.4) | SMTP through a mailbox provider (3.0) | One JSON API call, sending from our own verified domain, free allowance enough for verification codes. SMTP would keep a mailbox password on the server and gives no delivery API. |
-| Mobile money | **AzamPay** (4.2) | Pesapal (3.9) | One API for the five Tanzanian wallets (M-Pesa, Mixx by Yas, Airtel Money, HaloPesa, AzamPesa); signed callbacks. Pesapal was the main alternative considered (hosted checkout, also cards). |
+| Mobile money | **AzamPay** (4.2) | Pesapal (3.9) | One API for the five Tanzanian wallets (M-Pesa, Mixx by Yas, Airtel Money, HaloPesa, AzamPesa); signed callbacks. Pesapal (hosted checkout, also cards) was the main alternative; because it publishes sandbox keys anyone can use, it was later integrated as a second gateway and runs payments on the hosted system while AzamPay's merchant credentials are pending. |
 | Database host | **Supabase** (4.2) | Neon (4.2), self-hosted PostgreSQL (2.8) | Managed PostgreSQL with a free tier and a connection pooler; Neon was equivalent. Self-hosting would add operations work. The free tier pauses after 7 days idle, a known limitation. |
 
 ## 5. Version and change policy

@@ -1,0 +1,37 @@
+# Pesapal hosted-checkout integration tests (Pesapal HTTP faked)
+# Recorded: 2026-12-08 23:21 EAST
+# Python: Python 3.14.7 (Windows 11)
+# Code: commit f8c14b4
+# Database: Supabase PostgreSQL, inside a private schema the test creates and drops
+# Command: python tests/test_pesapal_flow.py
+
+[PASS] config offers Pesapal and cash on delivery ['pesapal', 'cash_delivery']
+[PASS] config marks the Pesapal sandbox as test mode
+[PASS] config leaks no secret
+[PASS] card is not offered with Pesapal -> 422
+[PASS] checkout 201 with a Pesapal redirect {"orders":[{"id":"ord-8fad13106b3e","order_number":"ORD-147310","customer_id":"usr-pp1","customer_name":"Pesa Tester","vendor_
+[PASS] orders awaiting payment, stock reserved
+[PASS] IPN URL registered once under PUBLIC_BASE_URL [{'url': 'https://shop.example/api/payments/pesapal/ipn', 'ipn_notification_type': 'GET'}]
+[PASS] order sent with our intent id, whole-shilling amount and IPN id {'id': 'pi-f14cf7deb4c8', 'currency': 'TZS', 'amount': 1364945.0, 'description': 'Agiza Nyumbani or
+[PASS] customer is sent back to /?payment_intent=<id>
+[PASS] no delivery before payment
+[PASS] IPN while unpaid -> acknowledged, still pending {"orderNotificationType":"IPNCHANGE","orderTrackingId":"trk-1","orderMerchantReference":"pi-f14cf7deb4c8","status":
+[PASS] another customer cannot read the payment
+[PASS] IPN naming a different tracking id changes nothing
+[PASS] IPN after payment -> intent paid {"orderNotificationType":"IPNCHANGE","orderTrackingId":"trk-1","orderMerchantReference":"pi-f14cf7deb4c8","status":200}
+[PASS] order paid with Pesapal's confirmation code
+[PASS] delivery created after payment
+[PASS] repeated IPN is idempotent (one delivery)
+[PASS] status endpoint returns paid with the orders
+[PASS] polling after return asks Pesapal and marks paid {'id': 'pi-ebc188b163a2', 'status': 'paid', 'amount': 1364945.0, 'currency': 'TZS', 'network': 'pesapal', 'phone':
+[PASS] failed payment cancels orders and restores stock stock 38 -> 38
+[PASS] items are back in the cart
+[PASS] amount mismatch is not accepted as paid
+[PASS] IPN for an unknown payment is acknowledged and ignored
+[PASS] Pesapal refusal -> 502, reservation undone {"detail":"The payment could not be started. Please try again or choose cash on delivery."}
+[PASS] Pesapal without credentials -> 503 {"detail":"Online payment is temporarily unavailable. Please choose cash on delivery or try again later."}
+[PASS] booking pay returns a Pesapal redirect {"payment":{"status":"pending","provider":"pesapal","intentId":"pi-f0a7ea22f64f","redirectUrl":"https://cybqa.pesapal.com/pe
+[PASS] booking marked paid after Pesapal confirms
+[PASS] status endpoint names the booking
+(dropped schema pp_test)
+28/28 passed

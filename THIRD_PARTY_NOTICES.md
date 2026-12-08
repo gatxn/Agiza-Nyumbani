@@ -60,6 +60,8 @@ The `psycopg-binary` wheel ships compiled copies of:
 | Resend | Verification and password-reset email | https://resend.com/legal/terms-of-service |
 | Google Identity (OAuth 2.0 / OpenID Connect) | Sign-in with Google | https://developers.google.com/terms |
 | AzamPay | Mobile-money payments | Merchant agreement with AzamPay |
+| Pesapal | Hosted checkout: mobile money and cards (sandbox now) | Pesapal developer terms (sandbox); merchant agreement with Pesapal for live payments |
+| Render | Hosting the Docker image (free web service) | https://render.com/terms |
 
 ## Not covered by this file
 

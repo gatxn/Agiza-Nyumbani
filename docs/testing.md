@@ -1,6 +1,6 @@
 # Testing
 
-Four suites check that the reused components and the original components
+Five suites check that the reused components and the original components
 work together. They are plain Python scripts (no test framework needed beyond
 `requirements-dev.txt`); each prints one line per check and a total.
 
@@ -10,9 +10,10 @@ work together. They are plain Python scripts (no test framework needed beyond
 | AzamPay adapter (unit) | `python tests/test_azampay_unit.py` | nothing | 48 | Phone and amount rules, token caching, RSA signature checks through `cryptography` |
 | Payment flow (integration) | `python tests/test_azampay_flow.py` | `DATABASE_URL` | 112 | The whole mobile-money lifecycle through the real app, PostgreSQL and `cryptography`, with AzamPay's HTTP API replaced by a fake |
 | End-to-end (integration) | `python tests/test_integration.py` | `DATABASE_URL` | 41 | Sign-up with e-mailed code, catalogue, cart, checkout, bookings, vendor and admin rules, e-mail outage |
+| Pesapal flow (integration) | `python tests/test_pesapal_flow.py` | `DATABASE_URL` | 28 | Hosted checkout through Pesapal: redirect, payment notification (IPN), status polling, failure, wrong amount, bookings; Pesapal's HTTP API replaced by a fake |
 
-The two database suites create a private PostgreSQL schema (`azp_test` /
-`it_test`), build a fresh copy of the tables and seed data inside it, and drop
+The three database suites create a private PostgreSQL schema (`azp_test`,
+`it_test`, `pp_test`), build a fresh copy of the tables and seed data inside it, and drop
 only that schema at the end, so they are safe to run against the project's
 real database.
 
@@ -24,6 +25,9 @@ real database.
 | AzamPay adapter (unit) | **48 / 48 passed** | 2026-12-08, fresh virtual environment | [evidence/04-azampay-unit-tests.txt](evidence/04-azampay-unit-tests.txt) |
 | Payment flow | **112 / 112 passed** | 2026-12-08, fresh virtual environment, Supabase | [evidence/05-payment-flow-tests.txt](evidence/05-payment-flow-tests.txt) |
 | End-to-end | **41 / 41 passed** | 2026-12-08, fresh virtual environment, Supabase | [evidence/06-end-to-end-tests.txt](evidence/06-end-to-end-tests.txt) |
+| Pesapal flow | **28 / 28 passed** | 2026-12-08, Supabase | [evidence/07-pesapal-flow-tests.txt](evidence/07-pesapal-flow-tests.txt) |
+
+Total: **264 / 264 checks passed.**
 
 Installation evidence: [evidence/01-install-log.txt](evidence/01-install-log.txt)
 and [evidence/02-pip-freeze.txt](evidence/02-pip-freeze.txt).
@@ -43,6 +47,11 @@ outcome; all listed cases passed in the runs above.
 | IT-06 | `get_gateway()` with missing credentials | `PAYMENT_PROVIDER=azampay`, no client id | Checkout | **503**, no silent fallback to the sandbox |
 | IT-07 | Identity & Access → Email Adapter → PostgreSQL | Fresh database schema | Register, wrong code, correct code | 201 without a session; wrong code 400; correct code signs in |
 | IT-08 | Identity & Access → Email Adapter, with Resend failing | E-mail adapter raises `EmailSendError` | Register, then "resend code" | Account still created (201); resend answers **503**, no crash |
+| PP-01 | Browser API → checkout → Orchestration → **Pesapal adapter** (token, IPN registration, order) → PostgreSQL | `PAYMENT_PROVIDER=pesapal`, fake Pesapal HTTP | `POST /api/checkout` with `pesapal`; then with `card` | 201 with Pesapal's `redirectUrl`; orders awaiting payment, stock reserved; IPN URL registered once under `PUBLIC_BASE_URL`; order sent with our intent id and a whole-shilling amount; return URL `/?payment_intent=<id>`. Card: **422** |
+| PP-02 | Pesapal IPN → Payments API → Pesapal adapter (`get_status`) → Orchestration → PostgreSQL | PP-01 done | IPN while unpaid; IPN naming another tracking id; IPN after payment; the same IPN again | Acknowledged and still pending; nothing changes; paid with Pesapal's confirmation code and one delivery; no duplicate |
+| PP-03 | Pesapal adapter → Orchestration on bad outcomes | New checkout | Status `failed`; amount differs from the order; Pesapal refuses the order | Orders cancelled, stock and cart restored; not marked paid; **502** and reservation undone |
+| PP-04 | `get_gateway()` and IPN endpoint on bad configuration or input | No consumer key; unknown reference | Checkout; IPN for an unknown payment | **503** (no silent fallback); IPN acknowledged and ignored |
+| PP-05 | Bookings API → Orchestration → Pesapal adapter; status polling on return | Confirmed booking | `POST /api/bookings/{id}/pay`; `GET /api/payments/intents/{id}` after Pesapal confirms | Redirect returned; booking marked paid; polling asks Pesapal directly and marks paid even before the IPN |
 | CT-01 | REST API → psycopg-pool → PostgreSQL unreachable | `DATABASE_URL` points at a closed port | `GET /api/auth/me` | **503** "database temporarily unavailable" with `Retry-After`, within the 2 s pool timeout |
 | CT-02 | `/api/health` → Data Access | Same as CT-01 | `GET /api/health` | **503**, `database: unavailable`; other components still reported |
 | CT-03 | Identity & Access → **PyJWT** + cryptography → Google keys | Google keys served by a fake opener | Valid token; token signed by another key; wrong audience; expired; wrong issuer; unknown key id; unverified e-mail | 200 for the valid token, **401** for each bad one |
@@ -52,7 +61,8 @@ outcome; all listed cases passed in the runs above.
 | CT-07 | Data Access → psycopg | Fake connection | `execute("… ? …")`, `executescript`, commit, rollback | `?` translated to `%s`; one statement per `;`; calls delegated |
 
 IT cases come from `tests/test_azampay_flow.py` and `tests/test_integration.py`;
-CT cases from `tests/test_component_contracts.py`.
+PP cases from `tests/test_pesapal_flow.py`; CT cases from
+`tests/test_component_contracts.py`.
 
 ## How failures are handled across component boundaries
 
@@ -65,6 +75,9 @@ CT cases from `tests/test_component_contracts.py`.
 | AzamPay times out or returns 5xx | Payment left pending (the prompt may still reach the phone), resolved by callback or expiry | `PaymentGatewayError(definitive=False)` |
 | AzamPay not configured | 503, never a silent switch to the sandbox | `get_gateway()` |
 | Forged callback | 401, nothing changes | `server/routers/payments.py` |
+| Pesapal refuses the order | 502, reservation undone | `server/payment_flow.py` (`start_hosted_checkout`) |
+| Pesapal not configured (keys or `PUBLIC_BASE_URL` missing) | 503, never a silent switch to the sandbox | `get_gateway()` |
+| Pesapal IPN for an unknown payment or another tracking id | Acknowledged, nothing changes; only Pesapal's own status call can mark a payment paid | `server/routers/payments.py` |
 | Resend fails during sign-up | Account still created; the user can ask for a new code | `server/routers/auth.py` |
 | Resend fails on "resend code" | 503 "Could not send the verification email" | `server/routers/auth.py` |
 | Google unreachable or not configured | 503; a bad token is 401 | `server/routers/auth.py` |
@@ -72,9 +85,10 @@ CT cases from `tests/test_component_contracts.py`.
 
 ## Known limits of the tests
 
-- AzamPay's HTTP API is replaced by a fake in the flow test. The tests prove
-  our adapter and everything behind it; a real sandbox payment is still the
-  final check before going live.
+- AzamPay's and Pesapal's HTTP APIs are replaced by fakes in the flow tests.
+  The tests prove our adapters and everything behind them. Pesapal's real
+  sandbox was also called directly (token, IPN registration and order creation
+  succeeded); AzamPay is waiting on merchant credentials.
 - Google sign-in is tested with locally generated keys, not against a real
   Google account.
 - No load or performance tests exist yet.

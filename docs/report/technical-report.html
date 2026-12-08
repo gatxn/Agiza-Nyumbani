@@ -46,7 +46,7 @@
 
 <div class="abstract">
   <div class="abstract-label">Summary</div>
-  <p>Agiza Nyumbani lets small Tanzanian sellers of goods and services sell online, take payment by mobile money or cash on delivery, and have orders delivered by local drivers. Instead of writing everything from scratch, the system integrates eleven published library components (FastAPI, Pydantic, psycopg 3, cryptography, PyJWT and others) and four hosted service components (Supabase PostgreSQL, Resend, Google Identity, AzamPay) through a small set of original adapter components. This report describes the requirements, how the components were selected, the component architecture and its interfaces, how the components were installed and integrated, the problems met on the way, and the tests that show the components communicate correctly and fail safely. All four test suites pass in a freshly installed environment: 35/35, 48/48, 112/112 and 41/41 checks (236 in total).</p>
+  <p>Agiza Nyumbani lets small Tanzanian sellers of goods and services sell online, take payment by mobile money or cash on delivery, and have orders delivered by local drivers. Instead of writing everything from scratch, the system integrates eleven published library components (FastAPI, Pydantic, psycopg 3, cryptography, PyJWT and others) and five hosted service components (Supabase PostgreSQL, Resend, Google Identity, AzamPay, Pesapal) through a small set of original adapter components. The system runs live at <code>https://agiza-nyumbani.onrender.com</code> (Render, free tier), with Pesapal's sandbox taking test payments. This report describes the requirements, how the components were selected, the component architecture and its interfaces, how the components were installed and integrated, the problems met on the way, and the tests that show the components communicate correctly and fail safely. All five test suites pass: 35/35, 48/48, 112/112, 41/41 and 28/28 checks (264 in total).</p>
 </div>
 
 <h2>1. Problem and approach</h2>
@@ -59,10 +59,10 @@
   <tbody>
   <tr><td>Outline requirements</td><td>Marketplace, bookings, delivery, local payments and a bilingual interface for four roles (section 2).</td></tr>
   <tr><td>Identify candidate components</td><td>PyPI and GitHub for libraries (web framework, validation, PostgreSQL driver, cryptography, JWT); provider documentation for services (database hosting, e-mail, sign-in, mobile money).</td></tr>
-  <tr><td>Modify requirements to fit the components</td><td>Payment became asynchronous (prompt then callback) because that is how mobile-money collection works; sign-in with Google was added because Google Identity provides it for free; e-mail verification codes replaced SMS because a free e-mail API was available.</td></tr>
+  <tr><td>Modify requirements to fit the components</td><td>Payment became asynchronous (prompt or hosted page, then a callback) because that is how mobile-money collection works; Pesapal's hosted page was added because its public sandbox keys let the hosted system take test payments before AzamPay's merchant approval; sign-in with Google was added because Google Identity provides it for free; e-mail verification codes replaced SMS because a free e-mail API was available.</td></tr>
   <tr><td>Architectural design</td><td>A layered server where every reused component sits behind one original adapter, plus a browser client that only knows the REST interface (section 5).</td></tr>
   <tr><td>Select and validate components</td><td>Licence gate, then weighted scoring (section 4); each choice validated by a small integration spike and now by the contract tests (section 7).</td></tr>
-  <tr><td>Compose and adapt</td><td>Adaptors written where interfaces did not match: <code>PgConnection</code>, the Payment Gateway Adapter, the Email Adapter, the Google-token check (section 6).</td></tr>
+  <tr><td>Compose and adapt</td><td>Adaptors written where interfaces did not match: <code>PgConnection</code>, the Payment Gateway Adapter (AzamPay and Pesapal), the Email Adapter, the Google-token check (section 6).</td></tr>
   </tbody>
 </table>
 
@@ -75,7 +75,7 @@
   <tr><td>FR-2</td><td>let users sign in with a password or with their Google account</td><td><code>/api/auth/login</code>, <code>/google</code></td><td>Identity &amp; Access, PyJWT, cryptography, Google</td></tr>
   <tr><td>FR-3</td><td>show and search only the active listings (goods and bookable services) of approved vendors</td><td><code>GET /api/catalog</code>, <code>/catalog/search</code></td><td>REST API, Data Access, psycopg</td></tr>
   <tr><td>FR-4</td><td>check out a cart from several vendors in one step, computing totals on the server and creating one order per vendor</td><td><code>POST /api/checkout</code></td><td>REST API, Pydantic, Data Access</td></tr>
-  <tr><td>FR-5</td><td>take payment by mobile money (M-Pesa, Mixx by Yas, Airtel Money, HaloPesa, AzamPesa) or cash on delivery, marking an online order paid only after a verified payment callback</td><td><code>POST /api/payments/azampay/callback</code></td><td>Payment Orchestration, Gateway Adapter, cryptography, AzamPay</td></tr>
+  <tr><td>FR-5</td><td>take payment by mobile money (M-Pesa, Mixx by Yas, Airtel Money, HaloPesa, AzamPesa) through AzamPay's phone prompt or Pesapal's hosted page, or cash on delivery, marking an online order paid only after the provider confirms it</td><td><code>/api/payments/azampay/callback</code>, <code>/api/payments/pesapal/ipn</code></td><td>Payment Orchestration, Gateway Adapter, cryptography, AzamPay, Pesapal</td></tr>
   <tr><td>FR-6</td><td>let customers book a service time slot that the vendor must confirm, decline or reschedule</td><td><code>/api/bookings</code>, <code>/api/vendor/bookings</code></td><td>REST API, Data Access</td></tr>
   <tr><td>FR-7</td><td>let the administrator approve vendors and drivers, and assign each confirmed order to the nearest online driver</td><td><code>/api/admin/vendors/{id}/review</code></td><td>REST API, Data Access</td></tr>
   </tbody>
@@ -84,7 +84,7 @@
   <thead><tr><th style="width:9%">ID</th><th style="width:18%">Quality</th><th>Non-functional requirement and how the system meets it</th></tr></thead>
   <tbody>
   <tr><td>NFR-1</td><td>Security</td><td>Passwords stored as PBKDF2-HMAC-SHA256 with 150,000 iterations and a random salt; sessions in HttpOnly, SameSite=Lax cookies; 5 failed logins lock an account for 15 minutes; per-IP limits (checkout 10/min, reviews 5/min); payment callbacks accepted only with a valid RSA-SHA256 signature or shared secret.</td></tr>
-  <tr><td>NFR-2</td><td>Reliability</td><td>One database transaction per request, rolled back on any error; a database outage answers 503 within the pool timeout (10 s) instead of hanging; duplicate payment callbacks change nothing; unpaid mobile-money checkouts expire after 15 minutes and give back stock and cart.</td></tr>
+  <tr><td>NFR-2</td><td>Reliability</td><td>One database transaction per request, rolled back on any error; a database outage answers 503 within the pool timeout (10 s) instead of hanging; duplicate payment callbacks change nothing; unpaid online checkouts expire (15 minutes for AzamPay, 30 for Pesapal) and give back stock and cart.</td></tr>
   <tr><td>NFR-3</td><td>Scalability</td><td>The server keeps no session state in memory, so several copies can run behind a load balancer; each copy holds a pool of 2–10 database connections; schema set-up is serialised with a PostgreSQL advisory lock. (Response-time targets are not yet measured.)</td></tr>
   <tr><td>NFR-4</td><td>Usability</td><td>Complete English and Kiswahili interface, TZS formatting, and readable error messages in place of raw technical errors.</td></tr>
   <tr><td>NFR-5</td><td>Maintainability</td><td>Every reused component is pinned to an exact version and reached through one original adapter, so it can be upgraded or replaced in one place; four automated test suites guard the boundaries.</td></tr>
@@ -97,10 +97,10 @@
   <thead><tr><th style="width:24%">Component</th><th style="width:12%">Kind</th><th>Responsibility</th></tr></thead>
   <tbody>
   <tr><td class="orig">Web Client (SPA)</td><td>original</td><td>Bilingual interface for all four roles; talks only to the REST API.</td></tr>
-  <tr><td class="orig">REST API routers</td><td>original</td><td>13 routers, 79 operations: auth, catalog, cart, checkout, orders, bookings, vendor, delivery, admin, notifications, payments, configuration and health.</td></tr>
+  <tr><td class="orig">REST API routers</td><td>original</td><td>13 routers, 81 operations: auth, catalog, cart, checkout, orders, bookings, vendor, delivery, admin, notifications, payments, configuration and health.</td></tr>
   <tr><td class="orig">Identity &amp; Access</td><td>original</td><td>Password hashing, sessions, lockout, rate limits, e-mail codes, role guards, Google token check.</td></tr>
-  <tr><td class="orig">Payment Orchestration</td><td>original</td><td>Payment intents, stock reservation, expiry, paid/failed/late-payment handling.</td></tr>
-  <tr><td class="orig">Payment Gateway Adapter</td><td>original</td><td>Hides the payment provider behind <code>get_gateway()</code>; AzamPay client and callback verification.</td></tr>
+  <tr><td class="orig">Payment Orchestration</td><td>original</td><td>Payment intents, stock reservation, expiry, paid/failed/late-payment handling; starts and re-checks hosted (Pesapal) checkouts.</td></tr>
+  <tr><td class="orig">Payment Gateway Adapter</td><td>original</td><td>Hides the payment provider behind <code>get_gateway()</code>; AzamPay client with callback verification; Pesapal client (token, IPN registration, order, status).</td></tr>
   <tr><td class="orig">Email Adapter</td><td>original</td><td>Sends verification and reset codes through Resend; logs them when no key is set.</td></tr>
   <tr><td class="orig">Data Access Layer</td><td>original</td><td><code>PgConnection</code> wrapper, schema, connection pool, health probe, nearest-driver query.</td></tr>
   <tr><td class="reuse">FastAPI, Starlette, Uvicorn</td><td>library</td><td>ASGI server, routing, dependency injection, CORS, static files, OpenAPI documentation.</td></tr>
@@ -108,7 +108,7 @@
   <tr><td class="reuse">psycopg 3, psycopg-pool</td><td>library</td><td>PostgreSQL driver and connection pool.</td></tr>
   <tr><td class="reuse">cryptography, PyJWT</td><td>library</td><td>RSA signature verification; Google ID-token verification.</td></tr>
   <tr><td class="reuse">python-dotenv, python-multipart</td><td>library</td><td>Configuration from <code>.env</code>; parsing of CSV uploads.</td></tr>
-  <tr><td class="reuse">Supabase, Resend, Google Identity, AzamPay</td><td>service</td><td>Database hosting, e-mail delivery, sign-in with Google, mobile-money collection.</td></tr>
+  <tr><td class="reuse">Supabase, Resend, Google Identity, AzamPay, Pesapal</td><td>service</td><td>Database hosting, e-mail delivery, sign-in with Google, mobile-money collection (direct prompt; hosted page with cards).</td></tr>
   </tbody>
 </table>
 <p class="small">Table 1. Reused and original components. The full catalogue with versions, licences and API documentation links is in <code>docs/components.md</code> and Appendix A.</p>
@@ -137,9 +137,10 @@
   <tr><td rowspan="2">Google token check</td><td><strong>PyJWT</strong></td><td class="num">5</td><td class="num">4</td><td class="num">4</td><td class="num">4.5</td><td class="num"><strong>4.4</strong></td><td>Small; reuses our cryptography package; key caching built in</td></tr>
   <tr><td>google-auth</td><td class="num">4</td><td class="num">4.5</td><td class="num">4</td><td class="num">2.5</td><td class="num">3.8</td><td>Official, but a larger dependency set for one function</td></tr>
   <tr><td rowspan="2">Mobile money</td><td><strong>AzamPay</strong></td><td class="num">5</td><td class="num">3.5</td><td class="num">4</td><td class="num">4</td><td class="num"><strong>4.2</strong></td><td>One API for the five Tanzanian wallets; signed callbacks</td></tr>
-  <tr><td>Pesapal</td><td class="num">4</td><td class="num">4</td><td class="num">4</td><td class="num">3.5</td><td class="num">3.9</td><td>Hosted checkout, adds cards; less direct wallet prompt</td></tr>
+  <tr><td>Pesapal</td><td class="num">4</td><td class="num">4</td><td class="num">4</td><td class="num">3.5</td><td class="num">3.9</td><td>Hosted checkout, adds cards; public sandbox keys. Also integrated (see below)</td></tr>
   </tbody>
 </table>
+<p>AzamPay stays the preferred provider, but its credentials depend on merchant approval. Pesapal publishes sandbox keys anyone can use, so it was integrated as a second gateway and powers payments on the hosted system today. Adding it needed one new gateway class, one notification endpoint and one front-end option; orders, stock reservation and expiry were reused unchanged, which is the replaceability the adapter design was meant to give.</p>
 <p class="small">Table 2. Weighted selection scores. Other roles (validation, cryptography, configuration, e-mail, database host) are compared in <code>docs/components.md</code>.</p>
 <p><strong>Licences.</strong> All library components are under permissive licences (MIT, BSD-3-Clause, Apache-2.0) except psycopg and psycopg-pool, which are LGPL-3.0. They are used unmodified and loaded as separate libraries, and running the application on our own server is not distribution, so the LGPL's source obligations are not triggered; if a built image is ever handed to someone else, the licence texts and a pointer to the psycopg source go with it [8]. Copyright and licence details for every component are recorded in <code>THIRD_PARTY_NOTICES.md</code>, and the project's own code is released under the MIT licence.</p>
 
@@ -152,29 +153,30 @@
 <table>
   <thead><tr><th style="width:21%">Interface</th><th style="width:20%">Provider → required by</th><th>Operations and data exchanged</th><th style="width:22%">Error contract</th></tr></thead>
   <tbody>
-  <tr><td>IRestApi</td><td>REST API → Web Client</td><td>79 operations, JSON over HTTPS, session cookie; documented live by FastAPI at <code>/api/docs</code></td><td>HTTP status + <code>{"detail": "…"}</code></td></tr>
+  <tr><td>IRestApi</td><td>REST API → Web Client</td><td>81 operations, JSON over HTTPS, session cookie; documented live by FastAPI at <code>/api/docs</code></td><td>HTTP status + <code>{"detail": "…"}</code></td></tr>
   <tr><td>IAuthGuard</td><td>Identity &amp; Access → routers</td><td><code>get_current_user</code>, <code>require_admin</code>, <code>require_approved_vendor</code>, <code>require_approved_driver</code> (FastAPI dependencies returning the user record)</td><td>401, 403, 429</td></tr>
   <tr><td>IEmailSender</td><td>Email Adapter → Identity &amp; Access</td><td><code>send_otp_email(to, name, code)</code>, <code>send_password_reset_email(…)</code></td><td><code>EmailSendError</code></td></tr>
   <tr><td>IPaymentLifecycle</td><td>Orchestration → routers</td><td><code>send_payment_prompt</code>, <code>complete_intent</code> (returns paid / already_paid / late_payment / amount_mismatch), <code>fail_intent</code>, <code>expire_stale_intents</code>; never commits — the caller owns the transaction</td><td><code>PaymentGatewayError</code></td></tr>
   <tr><td>IMobileMoneyGateway, IInstantPaymentGateway</td><td>Gateway Adapter → Orchestration, routers</td><td><code>initiate_mno(amount, external_id, msisdn, provider)</code>, <code>verify_callback(payload)</code>; or <code>charge</code>, <code>refund</code> (sandbox). Declared as <code>typing.Protocol</code> classes</td><td><code>PaymentGatewayError(definitive)</code>, <code>PaymentNotConfiguredError</code></td></tr>
+  <tr><td>IHostedCheckoutGateway</td><td>Gateway Adapter → Orchestration</td><td><code>start_checkout(amount, reference, description, customer, callback_url)</code> → tracking id + redirect URL; <code>get_status(tracking_id)</code> → pending / paid / failed / reversed with amount and confirmation code</td><td><code>PaymentGatewayError(definitive)</code></td></tr>
   <tr><td>IDataAccess</td><td>Data Access → routers, Identity, Orchestration</td><td><code>PgConnection.execute(sql, params)</code> returning rows as dicts, <code>commit</code>, <code>rollback</code>; <code>database_is_reachable()</code></td><td>psycopg errors → 503 at the API edge</td></tr>
   <tr><td>IRsaVerify, IJwtVerify, IDbApi</td><td>cryptography, PyJWT, psycopg</td><td>The libraries' own documented APIs (RSA PKCS#1 v1.5 verify; <code>PyJWKClient</code> + <code>jwt.decode</code>; connection, cursor, pool)</td><td>Library exceptions, caught in our adapters</td></tr>
-  <tr><td>Service APIs</td><td>AzamPay, Resend, Google, Supabase</td><td>AzamPay token, <code>mno/checkout</code>, public key and callback (JSON); Resend <code>POST /emails</code>; Google JWKS; PostgreSQL protocol over TLS</td><td>HTTP errors and timeouts, mapped by the adapters</td></tr>
+  <tr><td>Service APIs</td><td>AzamPay, Pesapal, Resend, Google, Supabase</td><td>AzamPay token, <code>mno/checkout</code>, public key and callback (JSON); Pesapal <code>RequestToken</code>, <code>RegisterIPN</code>, <code>SubmitOrderRequest</code>, <code>GetTransactionStatus</code> and its IPN (GET); Resend <code>POST /emails</code>; Google JWKS; PostgreSQL protocol over TLS</td><td>HTTP errors and timeouts, mapped by the adapters</td></tr>
   </tbody>
 </table>
-<p><strong>Adaptors in practice.</strong> Two original components are textbook Sommerville adaptors, which reconcile mismatched interfaces between composed components [1]. <code>PgConnection</code> presents the simple <code>execute(sql, params)</code> interface the routers were written against and translates it to psycopg's; when storage moved from SQLite to PostgreSQL, the routers did not change. The Payment Gateway Adapter turns AzamPay's token-plus-checkout-plus-callback protocol into two calls and a typed error that says whether money could have moved (<code>definitive</code>). Composition is mostly <em>hierarchical</em> (one component's provided interface satisfies another's required one) with a <em>sequential</em> chain in checkout (validate → reserve → prompt → wait for callback).</p>
+<p><strong>Adaptors in practice.</strong> Two original components are textbook Sommerville adaptors, which reconcile mismatched interfaces between composed components [1]. <code>PgConnection</code> presents the simple <code>execute(sql, params)</code> interface the routers were written against and translates it to psycopg's; when storage moved from SQLite to PostgreSQL, the routers did not change. The Payment Gateway Adapter turns AzamPay's token-plus-checkout-plus-callback protocol into two calls and a typed error that says whether money could have moved (<code>definitive</code>); it does the same for Pesapal's token, IPN-registration, order and status calls. Composition is mostly <em>hierarchical</em> (one component's provided interface satisfies another's required one) with a <em>sequential</em> chain in checkout (validate → reserve → prompt → wait for callback).</p>
 <h3>5.1 Deployment view</h3>
 <p>The components are deployed as three independent units, which matches the CBSE aim that components can be deployed and replaced separately:</p>
 <table class="keep">
   <thead><tr><th style="width:22%">Deployment unit</th><th>Contents and configuration</th></tr></thead>
   <tbody>
-  <tr><td>Static site</td><td><code>index.html</code> and <code>static/</code> served as-is; no build step, so the deployed files are the source files.</td></tr>
-  <tr><td>Application container</td><td>One Docker image (<code>python:3.12-slim</code> + the pinned libraries + our server code), listening on port 5500. It holds no state, so the number of copies is a configuration value; an ingress rule sends <code>/api</code> and <code>/images</code> to it and everything else to the static site, so the browser sees one origin.</td></tr>
+  <tr><td>Static site</td><td><code>index.html</code> and <code>static/</code> served as-is by the same container; no build step, so the deployed files are the source files.</td></tr>
+  <tr><td>Application container</td><td>One Docker image (<code>python:3.12-slim</code> + the pinned libraries + our server code), listening on port 5500, built by Render from the GitHub repository. It holds no state, so the number of copies is a configuration value, and it serves the site and the API from one origin.</td></tr>
   <tr><td>Database</td><td>Supabase PostgreSQL, reached through its connection pooler with TLS.</td></tr>
-  <tr><td>Configuration</td><td>Every setting is an environment variable; secrets (database URL, Resend key, AzamPay credentials) are stored encrypted by the host and never in the repository. Swapping a provider is a configuration change, for example <code>PAYMENT_PROVIDER=sandbox</code> for development.</td></tr>
+  <tr><td>Configuration</td><td>Every setting is an environment variable; secrets (database URL, Resend key, payment credentials) are stored encrypted by the host and never in the repository. Swapping a provider is a configuration change: <code>PAYMENT_PROVIDER</code> is <code>pesapal</code> on the hosted system, <code>azampay</code> once its credentials arrive, and <code>sandbox</code> for development.</td></tr>
   </tbody>
 </table>
-<p>The hosted deployment ran on DigitalOcean App Platform until November 2026, when it was archived to stop costs; its configuration is preserved and documented in <code>docs/digitalocean-archive-2026-11-22.md</code>, and the same image runs on any container host.</p>
+<p>The system is live at <code>https://agiza-nyumbani.onrender.com</code> on Render's free tier (<code>/api/health</code> reports each component). It ran on DigitalOcean App Platform until November 2026, when that deployment was archived to stop costs; its configuration is kept in <code>docs/digitalocean-archive-2026-11-22.md</code>. The move needed no code change, only the environment variables, because the same image runs on any container host.</p>
 
 <h2>6. Installation and integration</h2>
 <h3>6.1 Installing the components</h3>
@@ -204,13 +206,16 @@
   <tr><td>12</td><td>Mobile money is asynchronous: the result arrives later, possibly twice, possibly after expiry</td><td>Payment-intent state machine with row locks, idempotent callbacks, 15-minute expiry and late-payment handling</td></tr>
   <tr><td>13</td><td>A database outage made requests hang 30 s and then fail with a generic 500</td><td>Pool timeout (10 s), a 503 handler for psycopg and pool errors, and <code>/api/health</code></td></tr>
   <tr><td>14</td><td>Development on Python 3.14, production on 3.12; the container and the app disagreed on the port (8080 vs 5500)</td><td>Chose components that support both versions; aligned the port to 5500</td></tr>
+  <tr><td>15</td><td>Pesapal's status call reports an unpaid order as an error object ("Pending Payment"), which the adapter first treated as a failure</td><td>The status call reads the error object as a status, so an unpaid order stays pending; real HTTP errors still raise</td></tr>
+  <tr><td>16</td><td>Pesapal must be told, in advance, where to send payment notifications, and the hosted address differs per deployment</td><td>The adapter registers <code>PUBLIC_BASE_URL/api/payments/pesapal/ipn</code> on first use and caches the id; a missing <code>PUBLIC_BASE_URL</code> blocks online payment with 503</td></tr>
+  <tr><td>17</td><td>A customer returning from Pesapal's page may arrive before the notification</td><td>The client polls the payment status on return, and the status endpoint asks Pesapal directly; the IPN and the poll are idempotent, so whichever comes first wins</td></tr>
   </tbody>
 </table>
 <p class="small">Table 3. Integration challenges and how they were resolved.</p>
 
 <h2>7. Testing and exception handling</h2>
 <h3>7.1 Test suites and results</h3>
-<p>Component integration testing aims "to expose defects in the interfaces and interactions between integrated components" [6]. Four suites do this. The two offline suites need no database or network, so anyone can run them on a fresh clone; the two database suites build a private copy of the schema inside PostgreSQL, run there, and drop it, so they never touch real data.</p>
+<p>Component integration testing aims "to expose defects in the interfaces and interactions between integrated components" [6]. Five suites do this. The two offline suites need no database or network, so anyone can run them on a fresh clone; the three database suites build a private copy of the schema inside PostgreSQL, run there, and drop it, so they never touch real data.</p>
 <table class="keep">
   <thead><tr><th>Suite</th><th>Boundaries exercised</th><th class="num">Checks</th><th>Result</th></tr></thead>
   <tbody>
@@ -218,6 +223,7 @@
   <tr><td>AzamPay adapter (unit)</td><td>Gateway Adapter ↔ cryptography; AzamPay request and token handling</td><td class="num">48</td><td>48/48 passed (8 Dec 2026, clean environment)</td></tr>
   <tr><td>Payment flow</td><td>FastAPI → Pydantic → routers → Orchestration → Gateway → PostgreSQL, with AzamPay's HTTP faked</td><td class="num">112</td><td>112/112 passed (8 Dec 2026, clean environment, Supabase)</td></tr>
   <tr><td>End-to-end</td><td>Sign-up with e-mailed code, catalogue, checkout, bookings, roles, e-mail outage, against PostgreSQL</td><td class="num">41</td><td>41/41 passed (8 Dec 2026, clean environment, Supabase)</td></tr>
+  <tr><td>Pesapal flow</td><td>FastAPI → routers → Orchestration → Pesapal adapter → PostgreSQL, with Pesapal's HTTP faked; checkout, IPN, status polling, bookings</td><td class="num">28</td><td>28/28 passed (8 Dec 2026, Supabase)</td></tr>
   </tbody>
 </table>
 <h3>7.2 Integration test cases</h3>
@@ -228,17 +234,20 @@
   <tr><td>IT-03</td><td>Callback → Gateway → cryptography → PostgreSQL</td><td>RSA-signed callback, then the same callback with the reference altered</td><td>200 paid; then 401 and nothing changes — passed</td></tr>
   <tr><td>IT-04</td><td>Pydantic and checkout rules before the gateway</td><td>Invalid phone, unknown network, card, amount over TZS 5,000,000</td><td>All 422; gateway never called; nothing reserved — passed</td></tr>
   <tr><td>IT-05</td><td>Gateway → <code>PaymentGatewayError(definitive)</code> → API</td><td>AzamPay refuses, then times out</td><td>502 and reservation undone; then payment left pending — passed</td></tr>
+  <tr><td>PP-02</td><td>Pesapal IPN → Gateway (status) → Orchestration → PostgreSQL</td><td>IPN while unpaid; IPN naming another tracking id; IPN after payment; repeated IPN</td><td>Still pending; no change; paid with Pesapal's code and one delivery; no duplicate — passed</td></tr>
+  <tr><td>PP-03</td><td>Pesapal status with the wrong amount, failed, refused</td><td>Amount differs from the order; payment failed; Pesapal refuses the order</td><td>Not marked paid; orders cancelled and stock and cart restored; 502 and reservation undone — passed</td></tr>
   <tr><td>CT-01</td><td>API → psycopg-pool → unreachable PostgreSQL</td><td><code>GET /api/auth/me</code></td><td>503 "temporarily unavailable" with <code>Retry-After</code> after 2.0 s — passed</td></tr>
   <tr><td>CT-03</td><td>Identity → PyJWT + cryptography → Google keys</td><td>Valid token; token signed by another key; wrong audience; expired; wrong issuer; unknown key; unverified e-mail</td><td>Valid accepted; each bad token 401 — passed</td></tr>
   <tr><td>CT-06</td><td>Email Adapter → Resend</td><td>Resend unreachable; Resend rejects (422)</td><td><code>EmailSendError</code> naming the cause, no crash — passed</td></tr>
   </tbody>
 </table>
-<p class="small">Table 4. Selected integration test cases; the full list (IT-01…IT-08, CT-01…CT-07) is in <code>docs/testing.md</code>.</p>
+<p class="small">Table 4. Selected integration test cases; the full list (IT-01…IT-08, PP-01…PP-05, CT-01…CT-07) is in <code>docs/testing.md</code>.</p>
 <h3>7.3 Exception handling at component boundaries</h3>
 <p>Sommerville advises that reusable components publish their exceptions through their interfaces [1]. Each adapter here catches the reused component's own errors and re-raises one documented error of its own, and the API edge turns those into stable HTTP answers:</p>
 <ul>
   <li><strong>Database (psycopg, pool, Supabase):</strong> unreachable mid-request → 503 with <code>Retry-After</code> within the pool timeout; <code>/api/health</code> reports <code>database: unavailable</code>; unreachable at start-up → a clear message naming <code>DATABASE_URL</code> and exit code 1; every request rolls back on error.</li>
   <li><strong>Payments (AzamPay):</strong> refusal → 502 and the reservation is undone; timeout or 5xx → the payment stays pending, because the prompt may still reach the phone; missing credentials → 503, never a silent switch to the test gateway; forged callback → 401 with no change.</li>
+  <li><strong>Payments (Pesapal):</strong> refusal → 502 and the reservation is undone; missing keys or <code>PUBLIC_BASE_URL</code> → 503; a notification for an unknown payment or another tracking id is acknowledged and ignored; Pesapal's own status, never the notification's content, decides "paid", and a wrong amount is not accepted.</li>
   <li><strong>E-mail (Resend):</strong> failure during sign-up still creates the account (the user can request a new code); failure on "resend code" → 503.</li>
   <li><strong>Google:</strong> service unreachable or not configured → 503; bad token → 401.</li>
   <li><strong>Invalid input (Pydantic):</strong> 422 with one readable sentence plus the machine-readable error list.</li>
@@ -255,7 +264,7 @@
   <tr><td>FR-2</td><td>Identity &amp; Access, PyJWT, cryptography, Google Identity</td><td>IAuthGuard, IJwtVerify, JWKS</td><td>CT-03, CT-04; end-to-end login checks</td></tr>
   <tr><td>FR-3</td><td>REST API, Data Access, psycopg, PostgreSQL</td><td>IRestApi, IDataAccess, IDbApi</td><td>End-to-end catalogue checks (vendor approval gating)</td></tr>
   <tr><td>FR-4</td><td>REST API, Pydantic, Data Access</td><td>IRestApi, IDataAccess</td><td>End-to-end checkout checks (server totals, stock, cart)</td></tr>
-  <tr><td>FR-5</td><td>Orchestration, Gateway Adapter, cryptography, AzamPay, Data Access</td><td>IPaymentLifecycle, IMobileMoneyGateway, IRsaVerify, AzamPay API</td><td>IT-01 … IT-06, AzamPay unit suite</td></tr>
+  <tr><td>FR-5</td><td>Orchestration, Gateway Adapter, cryptography, AzamPay, Pesapal, Data Access</td><td>IPaymentLifecycle, IMobileMoneyGateway, IHostedCheckoutGateway, IRsaVerify, AzamPay and Pesapal APIs</td><td>IT-01 … IT-06, PP-01 … PP-05, AzamPay unit suite</td></tr>
   <tr><td>FR-6</td><td>REST API, Identity guards, Data Access</td><td>IRestApi, IAuthGuard, IDataAccess</td><td>End-to-end booking checks (pending, confirm, reschedule)</td></tr>
   <tr><td>FR-7</td><td>REST API, Identity guards, Data Access</td><td>IAuthGuard, IDataAccess</td><td>End-to-end admin approval and role checks; payment flow driver assignment</td></tr>
   <tr><td>NFR-1</td><td>Identity &amp; Access, Gateway Adapter, cryptography</td><td>IAuthGuard, IRsaVerify</td><td>IT-02, IT-03; end-to-end role and lockout checks</td></tr>
@@ -267,20 +276,20 @@
 <p class="small">Table 5. Requirement-to-test traceability.</p>
 
 <h2>9. Evaluation and limitations</h2>
-<p><strong>What CBSE delivered.</strong> Reuse made a system of this size practical for one developer: the security-critical plumbing — encrypted database connections, RSA and JWT verification, request validation — is done by mature, widely reviewed libraries rather than new code. The adaptor rule paid off twice: the database moved from SQLite to PostgreSQL without touching the routers, and the payment provider is isolated so that another provider would mean one new gateway class.</p>
+<p><strong>What CBSE delivered.</strong> Reuse made a system of this size practical for one developer: the security-critical plumbing — encrypted database connections, RSA and JWT verification, request validation — is done by mature, widely reviewed libraries rather than new code. The adaptor rule paid off twice: the database moved from SQLite to PostgreSQL without touching the routers, and the payment provider is isolated, which was then proved in practice: Pesapal was added as one new gateway class without changing orders, stock or expiry; and the hosting moved from DigitalOcean to Render with no code change.</p>
 <p><strong>Limitations, stated plainly.</strong></p>
 <ul>
-  <li>AzamPay's HTTP API is faked in the tests; a real sandbox payment is still the final check, and the AzamPay integration has not yet run in production.</li>
-  <li>The two gateway kinds share a factory and an error contract but not one method set, so checkout still branches on the configured provider; the <code>Protocol</code> classes make this explicit.</li>
+  <li>AzamPay's and Pesapal's HTTP APIs are faked in the flow tests. Pesapal's real sandbox was checked separately (token, notification registration and order creation all succeeded); AzamPay awaits its merchant credentials.</li>
+  <li>The three gateway kinds share a factory and an error contract but not one method set, so checkout still branches on the configured provider; the <code>Protocol</code> classes make this explicit.</li>
   <li>Notifications have no interface of their own; several components write the table directly.</li>
   <li>No load tests exist, so the scalability requirement is supported by design, not by measurement.</li>
-  <li>The free Supabase tier pauses after a week without traffic, and the hosted deployment is currently archived to avoid costs.</li>
+  <li>Free tiers have limits: Supabase pauses after a week without traffic, and Render's free service sleeps after 15 minutes idle, so the first visit after a pause takes about a minute.</li>
   <li>Starlette's test client now warns that it will move from HTTPX to a successor package; the test dependency will need updating.</li>
 </ul>
 <p><strong>Future work.</strong> A notification interface; a shared payment interface for all providers; load tests; automated dependency auditing; and continuous integration that runs the offline suites on every change.</p>
 
 <h2>10. Conclusion</h2>
-<p>Agiza Nyumbani shows component-based development applied to a real local problem. Eleven published libraries and four hosted services are integrated through seven original components, each reused part sits behind a single adapter with a documented interface, every component's version and licence is recorded, and the boundaries between them are covered by tests that also prove the system fails safely when a component does.</p>
+<p>Agiza Nyumbani shows component-based development applied to a real local problem. Eleven published libraries and five hosted services are integrated through seven original components, each reused part sits behind a single adapter with a documented interface, every component's version and licence is recorded, and the boundaries between them are covered by tests that also prove the system fails safely when a component does. The same design let a second payment provider and a new host be added without touching the core.</p>
 
 <h2>References</h2>
 <ol class="refs">
@@ -290,7 +299,7 @@
   <li>Kontio, J. (1996). A case study in applying a systematic method for COTS selection. <em>Proceedings of the 18th International Conference on Software Engineering (ICSE)</em>.</li>
   <li>Li, X. et al. (2021). Exploring factors and metrics to select open source software components for integration: an empirical study. arXiv:2102.09977.</li>
   <li>ISTQB Glossary: "component integration testing". https://glossary.istqb.org</li>
-  <li>Component documentation: fastapi.tiangolo.com · docs.pydantic.dev · psycopg.org/psycopg3/docs · cryptography.io · pyjwt.readthedocs.io · resend.com/docs · developers.google.com/identity/gsi/web · developerdocs.azampay.co.tz</li>
+  <li>Component documentation: fastapi.tiangolo.com · docs.pydantic.dev · psycopg.org/psycopg3/docs · cryptography.io · pyjwt.readthedocs.io · resend.com/docs · developers.google.com/identity/gsi/web · developerdocs.azampay.co.tz · developer.pesapal.com (API 3.0) · render.com/docs</li>
   <li>GNU Lesser General Public License v3.0 and the GNU licensing FAQ. https://www.gnu.org/licenses/</li>
 </ol>
 
@@ -311,7 +320,7 @@
   <tr><td>HTTPX (tests)</td><td class="num">0.28.1</td><td>BSD-3-Clause</td><td>Python ≥3.10</td><td>github.com/encode/httpx</td><td>python-httpx.org</td></tr>
   </tbody>
 </table>
-<p class="small">Service components: Supabase PostgreSQL, Resend, Google Identity, AzamPay — used under their terms of service (see <code>THIRD_PARTY_NOTICES.md</code>).</p>
+<p class="small">Service components: Supabase PostgreSQL, Resend, Google Identity, AzamPay, Pesapal (API 3.0), with Render as the hosting platform — used under their terms of service (see <code>THIRD_PARTY_NOTICES.md</code>).</p>
 
 <h2>Appendix B. Licence compliance checklist</h2>
 <table class="keep">
@@ -323,7 +332,7 @@
   <tr><td>LGPL-3.0</td><td>psycopg, psycopg-pool</td><td>When distributing a combined work: include the licence texts and allow the library to be replaced</td><td>Used unmodified as separate libraries; hosting is not distribution; texts and source link recorded for any future image hand-over</td></tr>
   <tr><td>PostgreSQL Licence</td><td>libpq in psycopg-binary</td><td>Keep the notice</td><td>Recorded</td></tr>
   <tr><td>SIL OFL 1.1</td><td>Plus Jakarta Sans, JetBrains Mono</td><td>Fonts may not be sold on their own; keep the licence with copies</td><td>Loaded from Google Fonts, not redistributed</td></tr>
-  <tr><td>Provider terms</td><td>Google Identity, Supabase, Resend, AzamPay</td><td>Use within each service's terms</td><td>Google's script loaded from Google as required; accounts held by the project owner</td></tr>
+  <tr><td>Provider terms</td><td>Google Identity, Supabase, Resend, AzamPay, Pesapal, Render</td><td>Use within each service's terms</td><td>Google's script loaded from Google as required; accounts held by the project owner</td></tr>
   <tr><td>Own code</td><td>Everything in this repository</td><td>Choose a licence</td><td>MIT (<code>LICENSE</code>); the photographs in <code>images/</code> are excluded</td></tr>
   </tbody>
 </table>
@@ -338,10 +347,31 @@
   <tr><td><code>docs/evidence/04-azampay-unit-tests.txt</code></td><td>48/48 AzamPay adapter checks</td></tr>
   <tr><td><code>docs/evidence/05-payment-flow-tests.txt</code></td><td>112/112 payment-flow checks against PostgreSQL</td></tr>
   <tr><td><code>docs/evidence/06-end-to-end-tests.txt</code></td><td>41/41 end-to-end checks against PostgreSQL</td></tr>
+  <tr><td><code>docs/evidence/07-pesapal-flow-tests.txt</code></td><td>28/28 Pesapal hosted-checkout checks against PostgreSQL</td></tr>
   <tr><td><code>docs/testing.md</code>, <code>docs/demo-script.md</code></td><td>All test cases; a 15-minute demonstration naming each component as it works</td></tr>
   </tbody>
 </table>
-<p class="small">Reproduce: <code>pip install -r requirements-dev.txt</code>, then <code>python tests/test_component_contracts.py</code> and <code>python tests/test_azampay_unit.py</code>. With <code>DATABASE_URL</code> set, also <code>python tests/test_azampay_flow.py</code> and <code>python tests/test_integration.py</code>. Run the app with <code>python -m server.main</code> and open <code>http://127.0.0.1:5500</code>.</p>
+<p class="small">Reproduce: <code>pip install -r requirements-dev.txt</code>, then <code>python tests/test_component_contracts.py</code> and <code>python tests/test_azampay_unit.py</code>. With <code>DATABASE_URL</code> set, also <code>python tests/test_azampay_flow.py</code>, <code>python tests/test_integration.py</code> and <code>python tests/test_pesapal_flow.py</code>. Run the app with <code>python -m server.main</code> and open <code>http://127.0.0.1:5500</code>, or use the hosted system at <code>https://agiza-nyumbani.onrender.com</code>.</p>
+
+<h2>Appendix D. Where each item of the brief is answered</h2>
+<table>
+  <thead><tr><th style="width:34%">Brief item</th><th>Where</th></tr></thead>
+  <tbody>
+  <tr><td>Task 1 · problem, requirements (≥5 FR, ≥2 NFR), reused vs new components</td><td>Section 1 (problem); section 2 (7 FR, 5 NFR); section 3, Table 1</td></tr>
+  <tr><td>Task 2 · ≥4 components with name, source, function, platform, licence, version; selection criteria</td><td>Appendix A and <code>docs/components.md</code> (11 libraries, 5 services); section 4, Table 2</td></tr>
+  <tr><td>Task 3 · component diagram; interfaces</td><td>Section 5, Figure 1 (<code>docs/diagrams/component-diagram.svg</code>); interface table in section 5</td></tr>
+  <tr><td>Task 4 · ≥3 components installed, with evidence; integration with ≥1 new component; how they communicate; challenges</td><td>Section 6.1 and <code>docs/evidence/01-02</code>; section 3 (7 original components); section 6.2, Figure 2; section 6.3, Table 3</td></tr>
+  <tr><td>Task 5 · ≥3 integration test cases; exception handling; behaviour on failure or invalid input</td><td>Section 7.1–7.2 (Table 4) and <code>docs/testing.md</code>; section 7.3; CT-01 to CT-06, IT-04, IT-05, PP-03</td></tr>
+  <tr><td>Task 6 · technical report; demonstration</td><td>This report; <code>docs/demo-script.md</code> and the live system</td></tr>
+  <tr><td>Deliverable 1 · technical report (≤15 pages)</td><td><code>docs/Agiza-Nyumbani-Technical-Report.pdf</code></td></tr>
+  <tr><td>Deliverable 2 · complete source code</td><td><code>github.com/gatxn/Agiza-Nyumbani</code> (<code>server/</code>, <code>static/</code>, <code>tests/</code>, <code>Dockerfile</code>)</td></tr>
+  <tr><td>Deliverable 3 · reused components with links, licences, versions</td><td>Appendix A, <code>docs/components.md</code>, <code>THIRD_PARTY_NOTICES.md</code>, <code>requirements.txt</code></td></tr>
+  <tr><td>Deliverable 4 · UML component diagram</td><td>Figure 1, <code>docs/diagrams/component-diagram.svg</code></td></tr>
+  <tr><td>Deliverable 5 · installation and integration evidence</td><td><code>docs/evidence/01</code> to <code>07</code></td></tr>
+  <tr><td>Deliverable 6 · integration test cases and results</td><td>Section 7, <code>docs/testing.md</code>, <code>docs/evidence/03</code> to <code>07</code></td></tr>
+  <tr><td>Deliverable 7 · working demonstration</td><td><code>https://agiza-nyumbani.onrender.com</code>; <code>docs/demo-script.md</code></td></tr>
+  </tbody>
+</table>
 
 </body>
 </html>
