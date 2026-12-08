@@ -140,6 +140,58 @@ def send_payment_prompt(conn: PgConnection, gateway, intent_id: str, amount: int
     conn.commit()
 
 
+def start_hosted_checkout(conn: PgConnection, gateway, intent_id: str, amount: int, customer: dict,
+                          description: str, return_url: str) -> str:
+    """Hosted checkout (Pesapal): register the order with the provider and
+    return the page the customer must be sent to. Call AFTER the orders or
+    booking and the intent have been committed. A refusal fails the intent
+    (undoing the reservation) and re-raises."""
+    try:
+        result = gateway.start_checkout(amount=amount, reference=intent_id, description=description,
+                                        customer=customer, callback_url=return_url)
+    except PaymentGatewayError as exc:
+        fail_intent(conn, intent_id, "gateway_rejected")
+        conn.commit()
+        raise
+    conn.execute("UPDATE payment_intents SET gateway_transaction_id = ?, updated_at = ? WHERE id = ?",
+                 (result.tracking_id, utcnow_iso(), intent_id))
+    conn.execute("UPDATE payments SET gateway_transaction_id = ? WHERE reference = ? AND status = 'pending'",
+                 (result.tracking_id, intent_id))
+    conn.commit()
+    return result.redirect_url
+
+
+def sync_hosted_intent(conn: PgConnection, gateway, intent_id: str) -> str:
+    """Ask the provider for the real status of a hosted-checkout payment and
+    apply it. Notifications and browser returns only tell us *which* payment
+    to check; the status itself always comes from this server-to-server call,
+    so a forged notification cannot mark anything paid. Returns the outcome
+    (paid / already_paid / late_payment / amount_mismatch / failed / pending /
+    reversed / no_change). Does not commit."""
+    intent = row_to_dict(conn.execute("SELECT * FROM payment_intents WHERE id = ?", (intent_id,)).fetchone())
+    if intent is None or not intent.get("gateway_transaction_id"):
+        return "no_change"
+    status = gateway.get_status(intent["gateway_transaction_id"])
+    if status.get("merchant_reference") and status["merchant_reference"] != intent_id:
+        logger.warning("Pesapal status for %s names another reference %r", intent_id, status["merchant_reference"])
+        return "no_change"
+    summary = {k: status.get(k) for k in ("status", "payment_method", "payment_account", "description",
+                                          "confirmation_code", "amount", "currency")}
+    if status["status"] == "paid":
+        return complete_intent(conn, intent_id, status.get("confirmation_code") or intent["gateway_transaction_id"],
+                               summary, status.get("amount"))
+    if status["status"] == "failed":
+        return "failed" if fail_intent(conn, intent_id, "declined") else "no_change"
+    if status["status"] == "reversed":
+        if intent["status"] == "paid":
+            _notify_admins(conn, "Payment reversed",
+                           f"Pesapal reports payment {intent_id} ({float(intent['amount']):,.0f} {intent['currency']}) "
+                           "as reversed. Check the related orders before delivering.", utcnow_iso())
+            return "reversed"
+        return "failed" if fail_intent(conn, intent_id, "declined") else "no_change"
+    return "pending"
+
+
 def _restore_stock_and_cart(conn: PgConnection, order: dict) -> None:
     conn.execute(
         "UPDATE products SET stock_quantity = stock_quantity + "

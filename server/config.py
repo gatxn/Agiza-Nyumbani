@@ -124,9 +124,26 @@ class Settings:
         # How long an unpaid mobile-money checkout holds its stock before it
         # is expired and the cart is restored.
         self.payment_intent_ttl_minutes: int = int(os.getenv("PAYMENT_INTENT_TTL_MINUTES", "15"))
-        # Public https origin of this deployment, used only to log the callback
-        # URL that must be registered with AzamPay.
+        # Public https origin of this deployment. AzamPay needs it registered as
+        # the callback host; Pesapal sends customers back to it and posts its
+        # payment notifications (IPN) to it.
         self.public_base_url: str = os.getenv("PUBLIC_BASE_URL", "").strip().rstrip("/")
+
+        # Pesapal (PAYMENT_PROVIDER=pesapal): hosted checkout for mobile money
+        # (M-Pesa, Airtel Money, Mixx by Yas) and cards. PESAPAL_ENV=sandbox
+        # uses Pesapal's demo environment, production moves real money.
+        self.pesapal_env: str = os.getenv("PESAPAL_ENV", "sandbox").strip().lower()
+        self.pesapal_consumer_key: str = os.getenv("PESAPAL_CONSUMER_KEY", "").strip()
+        self.pesapal_consumer_secret: str = os.getenv("PESAPAL_CONSUMER_SECRET", "").strip()
+        self.pesapal_base_url: str = os.getenv(
+            "PESAPAL_BASE_URL",
+            "https://pay.pesapal.com/v3" if self.pesapal_env == "production" else "https://cybqa.pesapal.com/pesapalv3",
+        ).rstrip("/")
+        # Optional: an IPN id registered by hand. Without it the app registers
+        # PUBLIC_BASE_URL/api/payments/pesapal/ipn itself on first use.
+        self.pesapal_ipn_id: str = os.getenv("PESAPAL_IPN_ID", "").strip()
+        # Paying on Pesapal's page takes longer than approving a phone prompt.
+        self.pesapal_intent_ttl_minutes: int = int(os.getenv("PESAPAL_INTENT_TTL_MINUTES", "30"))
         # Cash on delivery stays available next to online payment unless disabled.
         self.cash_on_delivery_enabled: bool = os.getenv("CASH_ON_DELIVERY_ENABLED", "1").lower() in ("1", "true", "yes")
 

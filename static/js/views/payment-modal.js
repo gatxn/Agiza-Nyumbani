@@ -55,6 +55,11 @@ function usesMobileMoney() {
   return Array.isArray(methods) && methods.includes('mobile_money');
 }
 
+function usesPesapal() {
+  const methods = cfg().paymentMethods;
+  return Array.isArray(methods) && methods.includes('pesapal');
+}
+
 function formatCountdown(totalSeconds) {
   const s = Math.max(0, Math.floor(totalSeconds));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -201,7 +206,7 @@ function render(container) {
               <span class="form-hint">${t('cart.mobileNumberHint')}</span>
             </div>
           ` : `
-            <p style="font-size: var(--text-xs); color: var(--text-muted); margin: 0;">${t('bookingPay.sandboxNote')}</p>
+            <p style="font-size: var(--text-xs); color: var(--text-muted); margin: 0;">${usesPesapal() ? t('cart.payNotePesapal') : t('bookingPay.sandboxNote')}</p>
           `}
         </div>
         <div class="modal-footer" style="flex-wrap: wrap;">
@@ -252,6 +257,12 @@ async function submit(container, btn) {
     const res = await api.bookings.pay(booking.id, body);
     const pay = res.payment || {};
     if (pay.status === 'paid') { await finishPaid(); return; }
+    if (pay.redirectUrl) {
+      // Pesapal: pay on Pesapal's page; the return is handled in cart-checkout.js.
+      setButtonLoading(btn, true, t('cart.redirectingToPesapal'));
+      window.location.assign(pay.redirectUrl);
+      return;
+    }
     session.pending = {
       intentId: pay.intentId,
       network: pay.network,

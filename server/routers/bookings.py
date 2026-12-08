@@ -17,6 +17,7 @@ from ..payment_flow import (
     expire_stale_intents,
     flag_cancelled_paid_booking,
     send_payment_prompt,
+    start_hosted_checkout,
 )
 from ..payments import (
     AZAMPAY_MAX_AMOUNT,
@@ -141,6 +142,39 @@ def pay_booking(booking_id: str, body: BookingPayIn, user: dict = Depends(get_cu
     amount_tzs = whole_tzs(booking["amount"])
     if amount_tzs < 1:
         raise HTTPException(status_code=422, detail="This booking has nothing to pay.")
+
+    if settings.payment_provider == "pesapal":
+        # Hosted checkout: one Pesapal order per attempt. An earlier unpaid
+        # attempt is closed first so only the newest one can be paid.
+        try:
+            gateway = get_gateway()
+        except PaymentNotConfiguredError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        cancel_pending_booking_payments(conn, booking_id)
+        intent_id = new_id("pi")
+        conn.execute(
+            """INSERT INTO payment_intents (id, user_id, provider, channel, msisdn_masked, amount, currency, status,
+               booking_id, expires_at, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (intent_id, user["id"], gateway.name, gateway.name, None, amount_tzs, settings.currency, "pending",
+             booking_id, now_ms() + settings.pesapal_intent_ttl_minutes * 60_000, now, now))
+        conn.execute(
+            """INSERT INTO payments (id, booking_id, user_id, amount, currency, provider, status, reference, metadata,
+               created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+            (new_id("pay"), booking_id, user["id"], booking["amount"], settings.currency, gateway.name, "pending",
+             intent_id, json.dumps({"intent_id": intent_id}), now, now))
+        conn.commit()
+        try:
+            redirect_url = start_hosted_checkout(
+                conn, gateway, intent_id, amount_tzs,
+                customer={"email": user.get("email"), "phone": booking.get("customer_phone") or user.get("phone"),
+                          "first_name": user.get("first_name"), "last_name": user.get("last_name")},
+                description=f"Booking {booking['booking_number']}: {booking['service_name']}",
+                return_url=f"{settings.public_base_url}/?payment_intent={intent_id}")
+        except PaymentGatewayError as exc:
+            raise HTTPException(status_code=502, detail=exc.user_message) from exc
+        return {"payment": {"status": "pending", "provider": "pesapal", "intentId": intent_id,
+                            "redirectUrl": redirect_url, "amount": amount_tzs,
+                            "expiresInSeconds": settings.pesapal_intent_ttl_minutes * 60}}
 
     if settings.payment_provider != "azampay":
         # Local development only: the sandbox gateway "charges" instantly.

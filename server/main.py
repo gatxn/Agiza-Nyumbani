@@ -187,6 +187,16 @@ if __name__ == "__main__":
                     settings.azampay_env, settings.public_base_url or "https://<your-domain>")
         if not settings.azampay_callback_password:
             logger.info("AZAMPAY_CALLBACK_PASSWORD is not set, so callbacks are verified by RSA signature only.")
+    elif settings.payment_provider == "pesapal":
+        from .payments import pesapal_ipn_url, pesapal_missing_settings
+
+        missing = pesapal_missing_settings()
+        if missing:
+            logger.error("PAYMENT_PROVIDER=pesapal but these are missing: %s. Online checkout will refuse "
+                         "until they are set.", ", ".join(missing))
+        else:
+            logger.info("Payments: Pesapal (%s environment). Payment notifications go to %s",
+                        settings.pesapal_env, pesapal_ipn_url())
     elif not settings.debug:
         logger.warning(
             "PAYMENT_PROVIDER is %r while DEBUG=0, which looks like a real deployment. In this mode every order "

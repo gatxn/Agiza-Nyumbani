@@ -30,6 +30,7 @@ import secrets
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal
@@ -115,6 +116,25 @@ class MobileMoneyGateway(PaymentGateway, Protocol):
                      additional: dict | None = None) -> InitiateResult: ...
 
     def verify_callback(self, payload: dict) -> tuple[bool, str]: ...
+
+
+class HostedCheckoutResult:
+    def __init__(self, tracking_id: str, redirect_url: str, raw: dict):
+        self.tracking_id = tracking_id
+        self.redirect_url = redirect_url
+        self.raw = raw
+
+
+@runtime_checkable
+class HostedCheckoutGateway(PaymentGateway, Protocol):
+    """The customer pays on the provider's own page (Pesapal). The provider
+    then notifies us; the payment status is always read back from the
+    provider (get_status), never taken from the notification itself."""
+
+    def start_checkout(self, *, amount: float, reference: str, description: str, customer: dict,
+                       callback_url: str, cancellation_url: str | None = None) -> HostedCheckoutResult: ...
+
+    def get_status(self, tracking_id: str) -> dict: ...
 
 
 # ---------------------------------------------------------------------------
@@ -443,6 +463,145 @@ class AzamPayGateway:
 
 
 # ---------------------------------------------------------------------------
+# Pesapal (API 3.0, hosted checkout)
+# ---------------------------------------------------------------------------
+
+_pesapal_lock = threading.Lock()
+_pesapal_cache: dict = {"token": None, "expires_at": 0.0, "ipn_id": None}
+
+# Pesapal's status_code values from GetTransactionStatus.
+PESAPAL_STATUS = {0: "pending", 1: "paid", 2: "failed", 3: "reversed"}
+_PESAPAL_REF_RE = re.compile(r"^[A-Za-z0-9\-_.:]{1,50}$")
+
+
+def pesapal_ipn_url() -> str:
+    return f"{settings.public_base_url}/api/payments/pesapal/ipn"
+
+
+class PesapalGateway:
+    name = "pesapal"
+    async_flow = True
+    hosted = True
+
+    @property
+    def live(self) -> bool:
+        return settings.pesapal_env == "production"
+
+    def _call(self, method: str, path: str, body: dict | None = None, auth: bool = True,
+              error_is_status: bool = False) -> dict:
+        headers = {"Authorization": f"Bearer {self._token()}"} if auth else {}
+        status, data = _http_json(method, f"{settings.pesapal_base_url}{path}", headers=headers, body=body)
+        parsed = _as_dict(data)
+        error = parsed.get("error")
+        has_error = any(error.values()) if isinstance(error, dict) else bool(error)
+        if status >= 500:
+            raise PaymentGatewayError("The payment provider had a problem. Please try again shortly.",
+                                      f"pesapal {path} status={status}", definitive=False)
+        # GetTransactionStatus reports an unpaid order through its "error"
+        # field ("Pending Payment"); for that call the status code decides.
+        if status >= 400 or (has_error and not error_is_status):
+            message = (error or {}).get("message") if isinstance(error, dict) else str(error)
+            logger.warning("Pesapal %s refused: status=%s error=%s", path, status, message)
+            raise PaymentGatewayError("The payment could not be started. Please try again or choose cash on delivery.",
+                                      f"pesapal {path} refused status={status}: {message}", definitive=True)
+        return parsed
+
+    def _token(self) -> str:
+        now = time.time()
+        with _pesapal_lock:
+            if _pesapal_cache["token"] and _pesapal_cache["expires_at"] - 30 > now:
+                return _pesapal_cache["token"]
+            data = self._call("POST", "/api/Auth/RequestToken", {
+                "consumer_key": settings.pesapal_consumer_key,
+                "consumer_secret": settings.pesapal_consumer_secret,
+            }, auth=False)
+            token = data.get("token")
+            if not token:
+                logger.error("Pesapal token request returned no token: %s", data.get("message"))
+                raise PaymentGatewayError("The payment provider is temporarily unavailable. Please try again shortly.",
+                                          "pesapal token missing", definitive=True)
+            _pesapal_cache["token"] = token
+            # Pesapal tokens live about 5 minutes; expiryDate says exactly when.
+            _pesapal_cache["expires_at"] = _parse_expiry(data.get("expiryDate"), now)
+            return token
+
+    def ipn_id(self) -> str:
+        if settings.pesapal_ipn_id:
+            return settings.pesapal_ipn_id
+        if _pesapal_cache["ipn_id"]:
+            return _pesapal_cache["ipn_id"]
+        data = self._call("POST", "/api/URLSetup/RegisterIPN",
+                          {"url": pesapal_ipn_url(), "ipn_notification_type": "GET"})
+        ipn_id = data.get("ipn_id")
+        if not ipn_id:
+            raise PaymentGatewayError("The payment provider is temporarily unavailable. Please try again shortly.",
+                                      "pesapal RegisterIPN returned no ipn_id", definitive=True)
+        logger.info("Registered Pesapal IPN %s -> %s", ipn_id, pesapal_ipn_url())
+        _pesapal_cache["ipn_id"] = ipn_id
+        return ipn_id
+
+    def start_checkout(self, *, amount: float, reference: str, description: str, customer: dict,
+                       callback_url: str, cancellation_url: str | None = None) -> HostedCheckoutResult:
+        if not _PESAPAL_REF_RE.match(reference):
+            raise PaymentGatewayError("The payment could not be started.", f"bad merchant reference {reference!r}")
+        billing = {
+            "email_address": customer.get("email") or "",
+            "phone_number": customer.get("phone") or "",
+            "country_code": "TZ",
+            "first_name": (customer.get("first_name") or "")[:50],
+            "last_name": (customer.get("last_name") or "")[:50],
+        }
+        body = {
+            "id": reference,
+            "currency": settings.currency,
+            "amount": float(amount),
+            "description": description[:100],
+            "callback_url": callback_url,
+            "notification_id": self.ipn_id(),
+            "billing_address": billing,
+        }
+        if cancellation_url:
+            body["cancellation_url"] = cancellation_url
+        data = self._call("POST", "/api/Transactions/SubmitOrderRequest", body)
+        tracking_id, redirect_url = data.get("order_tracking_id"), data.get("redirect_url")
+        if not tracking_id or not redirect_url:
+            raise PaymentGatewayError("The payment could not be started. Please try again.",
+                                      "pesapal SubmitOrderRequest missing tracking id or redirect url", definitive=True)
+        return HostedCheckoutResult(tracking_id, redirect_url, data)
+
+    def get_status(self, tracking_id: str) -> dict:
+        data = self._call("GET", "/api/Transactions/GetTransactionStatus?orderTrackingId="
+                          + urllib.parse.quote(tracking_id, safe=""), error_is_status=True)
+        try:
+            code = int(data.get("status_code"))
+        except (TypeError, ValueError):
+            code = 0
+        return {
+            "status": PESAPAL_STATUS.get(code, "pending"),
+            "amount": data.get("amount"),
+            "currency": data.get("currency"),
+            "confirmation_code": str(data.get("confirmation_code") or "") or None,
+            "payment_method": str(data.get("payment_method") or "")[:40],
+            "payment_account": str(data.get("payment_account") or "")[:40],
+            "description": str(data.get("payment_status_description") or "")[:80],
+            "merchant_reference": data.get("merchant_reference"),
+        }
+
+
+def pesapal_missing_settings() -> list[str]:
+    missing = []
+    if settings.pesapal_env not in ("sandbox", "production"):
+        missing.append("PESAPAL_ENV (must be sandbox or production)")
+    if not settings.pesapal_consumer_key:
+        missing.append("PESAPAL_CONSUMER_KEY")
+    if not settings.pesapal_consumer_secret:
+        missing.append("PESAPAL_CONSUMER_SECRET")
+    if not settings.public_base_url.startswith("http"):
+        missing.append("PUBLIC_BASE_URL (Pesapal must reach this server)")
+    return missing
+
+
+# ---------------------------------------------------------------------------
 # Selection and public configuration
 # ---------------------------------------------------------------------------
 
@@ -459,7 +618,7 @@ def azampay_missing_settings() -> list[str]:
     return missing
 
 
-def get_gateway() -> InstantPaymentGateway | MobileMoneyGateway:
+def get_gateway() -> InstantPaymentGateway | MobileMoneyGateway | HostedCheckoutGateway:
     """The configured payment gateway. Raises PaymentNotConfiguredError when a
     real provider is selected without its credentials (never falls back to
     the sandbox)."""
@@ -474,6 +633,14 @@ def get_gateway() -> InstantPaymentGateway | MobileMoneyGateway:
                 "Online payment is temporarily unavailable. Please choose cash on delivery or try again later."
             )
         return AzamPayGateway()
+    if provider == "pesapal":
+        missing = pesapal_missing_settings()
+        if missing:
+            logger.error("Pesapal is selected but not configured. Missing: %s", ", ".join(missing))
+            raise PaymentNotConfiguredError(
+                "Online payment is temporarily unavailable. Please choose cash on delivery or try again later."
+            )
+        return PesapalGateway()
     logger.error("Unknown PAYMENT_PROVIDER %r", provider)
     raise PaymentNotConfiguredError(
         "Online payment is temporarily unavailable. Please choose cash on delivery or try again later."
@@ -484,6 +651,8 @@ def is_test_mode() -> bool:
     """True whenever no real money can move (local sandbox or AzamPay's test environment)."""
     if settings.payment_provider in SANDBOX_PROVIDERS:
         return True
+    if settings.payment_provider == "pesapal":
+        return settings.pesapal_env != "production"
     return settings.payment_provider == "azampay" and settings.azampay_env != "production"
 
 
@@ -498,6 +667,16 @@ def public_payment_config() -> dict:
             "mobileProviders": list(MNO_PROVIDERS),
             "maxOnlineAmount": AZAMPAY_MAX_AMOUNT,
             "paymentIntentTtlMinutes": settings.payment_intent_ttl_minutes,
+        }
+    if settings.payment_provider == "pesapal":
+        methods = ["pesapal"] + (["cash_delivery"] if settings.cash_on_delivery_enabled else [])
+        return {
+            "paymentProvider": "pesapal",
+            "sandboxMode": is_test_mode(),
+            "paymentMethods": methods,
+            "mobileProviders": [],
+            "maxOnlineAmount": None,
+            "paymentIntentTtlMinutes": settings.pesapal_intent_ttl_minutes,
         }
     return {
         "paymentProvider": settings.payment_provider,

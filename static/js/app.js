@@ -12,7 +12,7 @@ import { renderStorefront } from './views/storefront.js';
 import { renderUserHub } from './views/user-hub.js';
 import { renderAdminPortal } from './views/admin-portal.js';
 import { renderDeliveryPortal } from './views/delivery-portal.js';
-import { openCartDrawer, showCartDrawer, hideCartDrawer, showCheckoutModal, hideCheckoutModal } from './views/cart-checkout.js';
+import { openCartDrawer, showCartDrawer, hideCartDrawer, showCheckoutModal, hideCheckoutModal, resumeHostedPayment } from './views/cart-checkout.js';
 import { openAuthModal } from './views/auth-modal.js';
 import { openProductModal, showProductModal, hideProductModal } from './views/product-modal.js';
 import { formatMoney } from './currency.js';
@@ -162,6 +162,14 @@ async function initApp() {
   }
   restoreSession();
   initRouter();
+
+  // Coming back from Pesapal's payment page.
+  const params = new URLSearchParams(location.search);
+  const intentId = params.get('payment_intent');
+  if (intentId) {
+    history.replaceState({}, '', location.pathname);
+    resumeHostedPayment(intentId);
+  }
 }
 
 // Theme Management

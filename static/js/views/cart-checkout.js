@@ -371,6 +371,7 @@ function renderPaymentOptions(user) {
   if (!checkoutPayment || !methods.includes(checkoutPayment)) checkoutPayment = methods[0];
   const options = {
     mobile_money: () => paymentOptionCard('mobile_money', '📲', t('cart.mobileMoney'), t('cart.mobileMoneyDesc'), renderMobileMoneyFields(user)),
+    pesapal: () => paymentOptionCard('pesapal', '📲', t('cart.pesapal'), t('cart.pesapalDesc')),
     card: () => paymentOptionCard('card', '💳', t('cart.creditCard'), t('cart.creditCardDesc')),
     wallet: () => paymentOptionCard('wallet', '📱', t('cart.digitalWallet'), t('cart.digitalWalletDesc')),
     cash_delivery: () => paymentOptionCard('cash_delivery', '💵', t('cart.cashDelivery'), t('cart.cashDeliveryDesc')),
@@ -396,7 +397,9 @@ function renderPaymentWaiting(container) {
       <div class="modal-body" style="text-align: center;" aria-live="polite">
         <div class="pay-spinner" aria-hidden="true"></div>
         <p style="font-size: var(--text-sm); color: var(--text-main); margin: var(--space-4) 0 var(--space-2);">
-          ${t('cart.waitingBody', { amount: formatMoney(p.amount), phone: escapeHtml(p.phone), network: escapeHtml(mnoLabel(p.network)) })}
+          ${p.hosted
+            ? t('cart.confirmingPesapal', { amount: formatMoney(p.amount) })
+            : t('cart.waitingBody', { amount: formatMoney(p.amount), phone: escapeHtml(p.phone), network: escapeHtml(mnoLabel(p.network)) })}
         </p>
         <p id="chk-pay-countdown" style="font-size: var(--text-xs); font-weight: var(--font-bold); color: var(--text-muted); margin: 0 0 var(--space-3);"></p>
         <p style="font-size: var(--text-xs); color: var(--text-muted); margin: 0;">${t('cart.waitingKeepOpen')}</p>
@@ -579,7 +582,8 @@ async function loadCheckoutReview(container) {
     lastSummary = summary;
     const totals = summary.totals;
 
-    const online = checkoutPayment === 'mobile_money';
+    const hosted = checkoutPayment === 'pesapal';
+    const online = checkoutPayment === 'mobile_money' || hosted;
     const chargeAmount = summary.chargeAmount ?? totals.total_amount;
     if (placeBtn) {
       placeBtn.textContent = online
@@ -624,7 +628,7 @@ async function loadCheckoutReview(container) {
       ${online ? `
         <div class="card" style="background: var(--primary-subtle); border-color: var(--primary); padding: var(--space-3); margin-top: var(--space-3); font-size: var(--text-xs); color: var(--text-main);">
           <strong>${t('cart.chargeNow')}: ${formatMoney(chargeAmount)}</strong><br>
-          ${t('cart.payNoteMobile', { phone: escapeHtml(checkoutMobile.number), network: escapeHtml(mnoLabel(checkoutMobile.provider)) })}
+          ${hosted ? t('cart.payNotePesapal') : t('cart.payNoteMobile', { phone: escapeHtml(checkoutMobile.number), network: escapeHtml(mnoLabel(checkoutMobile.provider)) })}
         </div>
       ` : ''}
     `;
@@ -801,6 +805,13 @@ function attachCheckoutEvents(container) {
         lastSummary = null;
         checkoutDropoff = null;
         store.setCartFromServer({ items: [], count: 0, subtotal: 0 });
+        if (res.payment && res.payment.redirectUrl) {
+          // Pesapal: the customer pays on Pesapal's own page and comes back to
+          // /?payment_intent=..., where resumeHostedPayment() takes over.
+          setButtonLoading(btn, true, t('cart.redirectingToPesapal'));
+          window.location.assign(res.payment.redirectUrl);
+          return;
+        }
         if (res.payment && res.payment.intentId && res.payment.status === 'pending') {
           // Mobile money: the order exists but is only confirmed once the customer
           // approves the prompt on their phone and the provider confirms it to us.
@@ -834,6 +845,14 @@ function attachCheckoutEvents(container) {
 // ---------------------------------------------------------------------------
 
 async function handlePaymentPaid(res) {
+  if (res.intent && res.intent.bookingId) {
+    stopPaymentTimers();
+    pendingPayment = null;
+    closeCheckoutModal();
+    showToast(t('bookingPay.successTitle'), t('bookingPay.successMsg'), 'success');
+    navigate('/account?tab=bookings');
+    return;
+  }
   stopPaymentTimers();
   pendingPayment = null;
   paymentFailure = null;
@@ -888,6 +907,41 @@ function startPaymentPolling() {
     paymentPollTimer = setTimeout(tick, elapsed < 120000 ? 3000 : 6000);
   };
   paymentPollTimer = setTimeout(tick, 2500);
+}
+
+/**
+ * Back from Pesapal's payment page (/?payment_intent=pi-...). Shows the
+ * waiting screen and polls the server, which asks Pesapal for the real status;
+ * the browser itself never decides that a payment succeeded.
+ */
+export async function resumeHostedPayment(intentId) {
+  if (!/^pi-[A-Za-z0-9]+$/.test(intentId || '')) return;
+  let res;
+  try {
+    res = await api.payments.intent(intentId);
+  } catch (err) {
+    showToast(t('cart.payFailedTitle'), err.detail || err.message || '', 'error');
+    return;
+  }
+  const intent = res.intent;
+  if (intent.status === 'paid') { await handlePaymentPaid(res); return; }
+  if (intent.status === 'failed') {
+    paymentFailure = intent.failureReason || 'declined';
+    showToast(t('cart.payFailedTitle'), t(intent.bookingId ? 'cart.failedDeclined' : 'cart.failedBackInCart'), 'error');
+    try { await store.refreshCart(); } catch (e) { /* cart reloads on next view */ }
+    return;
+  }
+  pendingPayment = {
+    intentId: intent.id,
+    network: intent.network,
+    phone: intent.phone,
+    amount: intent.amount,
+    hosted: true,
+    expiresInSeconds: intent.secondsLeft || 600,
+    startedAt: Date.now(),
+  };
+  showCheckoutModal();
+  startPaymentPolling();
 }
 
 // Receipt Modal (handles one or more orders — one per vendor)

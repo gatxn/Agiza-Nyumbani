@@ -14,6 +14,9 @@ Three payment paths:
   orders only become paid when AzamPay's verified callback arrives
   (routers/payments.py). A refused or expired payment cancels the orders,
   returns the stock and puts the items back in the cart.
+* hosted checkout (Pesapal): the same reservation, but the customer is sent to
+  Pesapal's payment page (mobile money or card). The orders become paid only
+  when Pesapal's own status API confirms the payment (routers/payments.py).
 """
 
 import json
@@ -23,7 +26,13 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from ..config import settings
 from ..db import PgConnection, new_id, now_ms, utcnow_iso
-from ..payment_flow import expire_stale_intents, finalize_new_order, load_order_bundle, send_payment_prompt
+from ..payment_flow import (
+    expire_stale_intents,
+    finalize_new_order,
+    load_order_bundle,
+    send_payment_prompt,
+    start_hosted_checkout,
+)
 from ..payments import (
     AZAMPAY_MAX_AMOUNT,
     MNO_PROVIDERS,
@@ -105,7 +114,15 @@ def checkout_summary(user: dict = Depends(get_current_user), conn: PgConnection 
 
 def _validate_payment_choice(body: CheckoutIn) -> tuple[str, str | None, str | None]:
     """Returns (mode, msisdn, mobile_provider) where mode is
-    ``sandbox`` | ``cash`` | ``online``."""
+    ``sandbox`` | ``cash`` | ``online`` (phone prompt) | ``hosted`` (provider page)."""
+    if settings.payment_provider == "pesapal":
+        if body.payment_method == "cash_delivery":
+            if not settings.cash_on_delivery_enabled:
+                raise HTTPException(status_code=422, detail="Cash on delivery is not available.")
+            return "cash", None, None
+        if body.payment_method != "pesapal":
+            raise HTTPException(status_code=422, detail="Please choose Pesapal or cash on delivery.")
+        return "hosted", None, None
     if settings.payment_provider != "azampay":
         return "sandbox", None, None
     if body.payment_method == "cash_delivery":
@@ -175,25 +192,27 @@ def place_order(body: CheckoutIn, user: dict = Depends(get_current_user),
     intent_id = None
     charge_amount = 0
 
-    if mode == "online":
+    if mode in ("online", "hosted"):
         charge_amount = whole_tzs(sum(t["total_amount"] for t in vendor_totals.values()))
         if charge_amount < 1:
             raise HTTPException(status_code=422, detail="This order has nothing to pay.")
-        if charge_amount > AZAMPAY_MAX_AMOUNT:
+        if mode == "online" and charge_amount > AZAMPAY_MAX_AMOUNT:
             raise HTTPException(
                 status_code=422,
                 detail=f"Mobile-money payments are limited to TZS {AZAMPAY_MAX_AMOUNT:,}. "
                        "Please split your order or choose cash on delivery.")
 
     try:
-        if mode == "online":
+        if mode in ("online", "hosted"):
             intent_id = new_id("pi")
+            ttl = settings.pesapal_intent_ttl_minutes if mode == "hosted" else settings.payment_intent_ttl_minutes
             conn.execute(
                 """INSERT INTO payment_intents (id, user_id, provider, channel, msisdn_masked, amount, currency,
                    status, expires_at, created_at, updated_at)
                    VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
-                (intent_id, user["id"], gateway.name, mobile_provider, mask_msisdn(msisdn), charge_amount,
-                 settings.currency, "pending", now_ms() + settings.payment_intent_ttl_minutes * 60_000, now, now),
+                (intent_id, user["id"], gateway.name, mobile_provider or gateway.name,
+                 mask_msisdn(msisdn) if msisdn else None, charge_amount,
+                 settings.currency, "pending", now_ms() + ttl * 60_000, now, now),
             )
 
         for vendor_id, vitems in by_vendor.items():
@@ -244,7 +263,7 @@ def place_order(body: CheckoutIn, user: dict = Depends(get_current_user),
                 raw_meta = {"method": "cash_delivery"}
             else:
                 pay_status, pay_ref, gateway_tx, provider_name = "pending", intent_id, None, gateway.name
-                raw_meta = {"intent_id": intent_id, "network": mobile_provider}
+                raw_meta = {"intent_id": intent_id, "network": mobile_provider or gateway.name}
 
             conn.execute(
                 """INSERT INTO payments (id, order_id, user_id, amount, currency, provider,
@@ -257,7 +276,7 @@ def place_order(body: CheckoutIn, user: dict = Depends(get_current_user),
                 "UPDATE orders SET payment_status = ?, payment_reference = ? WHERE id = ?",
                 (pay_status, pay_ref, order_id),
             )
-            if mode != "online":
+            if mode in ("sandbox", "cash"):
                 # Confirmed now (sandbox paid, or cash on delivery): notify the vendor and dispatch.
                 finalize_new_order(conn, order_id, now)
 
@@ -300,6 +319,24 @@ def place_order(body: CheckoutIn, user: dict = Depends(get_current_user),
             "phone": mask_msisdn(msisdn),
             "amount": charge_amount,
             "expiresInSeconds": settings.payment_intent_ttl_minutes * 60,
+        })
+    elif mode == "hosted":
+        # The customer pays on Pesapal's page; send them there. Again only
+        # after the commit, for the same reason.
+        try:
+            redirect_url = start_hosted_checkout(
+                conn, gateway, intent_id, charge_amount,
+                customer={"email": user.get("email"), "phone": body.shipping_phone or user.get("phone"),
+                          "first_name": user.get("first_name"), "last_name": user.get("last_name")},
+                description=f"Agiza Nyumbani order ({len(created_order_ids)} vendor{'s' if len(created_order_ids) != 1 else ''})",
+                return_url=f"{settings.public_base_url}/?payment_intent={intent_id}")
+        except PaymentGatewayError as exc:
+            raise HTTPException(status_code=502, detail=exc.user_message) from exc
+        payment_info.update({
+            "intentId": intent_id,
+            "redirectUrl": redirect_url,
+            "amount": charge_amount,
+            "expiresInSeconds": settings.pesapal_intent_ttl_minutes * 60,
         })
 
     final_orders = [load_order_bundle(conn, oid) for oid in created_order_ids]
